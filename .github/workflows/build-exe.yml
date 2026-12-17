@@ -22,7 +22,7 @@ jobs:
       - name: 设置 Python 环境
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.13.12'
           architecture: 'x64'
 
       - name: 安装依赖
@@ -33,6 +33,41 @@ jobs:
       - name: 执行 PyInstaller 打包
         run: |
           pyinstaller -F -c --clean --name "动漫批量重命名工具" --hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety anime_renamer.py
+
+      - name: 构建后 EXE 冒烟检查
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path (Get-Location) 'dist\动漫批量重命名工具.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'EXE not found' }
+          $smoke = Join-Path $env:RUNNER_TEMP 'anime_renamer_ci_smoke'
+          New-Item -ItemType Directory -Force -Path $smoke | Out-Null
+          $src = Join-Path $smoke 'src'
+          $dst = Join-Path $smoke 'dst'
+          $series = Join-Path $src '合成作品'
+          $archive = Join-Path $smoke 'archive'
+          New-Item -ItemType Directory -Force -Path $series,$dst | Out-Null
+          $video = Join-Path $series '合成作品 S01E01.mkv'
+          [System.IO.File]::WriteAllBytes($video, [System.Text.Encoding]::ASCII.GetBytes('SYNTHETIC_CI_SMOKE_VIDEO'))
+          $before = (Get-FileHash -Algorithm SHA256 -LiteralPath $video).Hash
+          $oldEncoding = $env:PYTHONIOENCODING
+          $env:PYTHONIOENCODING = 'utf-8'
+          try {
+            $help = & $exe --help 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $help -notmatch 'v3\.13\.0') { throw "help failed: $LASTEXITCODE" }
+            $up = & $exe upgrade --help 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $up -notmatch '--qb-url') { throw "upgrade help failed: $LASTEXITCODE" }
+            $null = '' | & $exe 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "non-tty no-args failed: $LASTEXITCODE" }
+            $preview = & $exe upgrade --from $src --to $dst --archive $archive 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "upgrade preview failed: $LASTEXITCODE" }
+            if ($preview -match 'Traceback') { throw 'preview printed traceback' }
+          } finally {
+            if ($null -eq $oldEncoding) { Remove-Item Env:PYTHONIOENCODING -ErrorAction SilentlyContinue } else { $env:PYTHONIOENCODING = $oldEncoding }
+          }
+          $after = (Get-FileHash -Algorithm SHA256 -LiteralPath $video).Hash
+          if ($before -ne $after) { throw 'source media changed during preview' }
+          if (@(Get-ChildItem -LiteralPath $dst -Recurse -File).Count -ne 0) { throw 'preview wrote files to destination' }
 
       - name: 打包产物为ZIP
         run: |

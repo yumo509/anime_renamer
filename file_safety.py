@@ -612,8 +612,546 @@ def _execute_handle_rename(src, dst, binding):
         _win_close_fds(fds)
 
 
+# Linux fd 绑定改名：目录 fd 链绑定祖先 + 源/临时 fd 身份哈希 + renameat2 不覆盖 + 前后读回校验。
+_LINUX_RENAME_NOREPLACE = 1
+_LINUX_O_PATH = getattr(os, 'O_PATH', 0o10000000)
+_LINUX_O_DIRECTORY = getattr(os, 'O_DIRECTORY', 0)
+_LINUX_O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
+_LINUX_O_CLOEXEC = getattr(os, 'O_CLOEXEC', 0)
+_LINUX_O_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
+_LINUX_SYS_RENAMEAT2 = {
+    'x86_64': 316, 'amd64': 316, 'aarch64': 276, 'arm64': 276,
+    'riscv64': 276, 'i386': 353, 'i686': 353, 'armv7l': 382, 'armv6l': 382,
+}
+_LINUX_LIBC = None
+_LINUX_RENAMEAT2_FN = None
+_LINUX_RENAMEAT2_INIT = False
+_LINUX_DEFINITE_REFUSAL_ERRNOS = {
+    errno.EEXIST, errno.EXDEV, errno.EINVAL, errno.ENOSYS,
+    errno.ENOTSUP, getattr(errno, 'EOPNOTSUPP', errno.ENOTSUP),
+    errno.EACCES, errno.EPERM, errno.ENOENT, errno.ENOTDIR,
+    errno.EISDIR, errno.ENOTEMPTY, errno.EBUSY, errno.EROFS,
+    errno.ENAMETOOLONG, errno.EMLINK,
+}
+
+
+def _linux_errno_name(code):
+    return errno.errorcode.get(code, str(code))
+
+
+def _linux_refused(message, err=None):
+    if err is not None:
+        message = f'{message} (errno {_linux_errno_name(err)})'
+    return NativeRenameRefused(message)
+
+
+def _linux_libc():
+    global _LINUX_LIBC
+    if _LINUX_LIBC is None:
+        if not sys.platform.startswith('linux'):
+            raise _linux_refused('Linux fd-bound rename unavailable')
+        _LINUX_LIBC = ctypes.CDLL(None, use_errno=True)
+    return _LINUX_LIBC
+
+
+def _linux_renameat2_fn():
+    global _LINUX_RENAMEAT2_FN, _LINUX_RENAMEAT2_INIT
+    if not _LINUX_RENAMEAT2_INIT:
+        fn = getattr(_linux_libc(), 'renameat2', None)
+        if fn is not None:
+            fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            fn.restype = ctypes.c_int
+        _LINUX_RENAMEAT2_FN = fn
+        _LINUX_RENAMEAT2_INIT = True
+    return _LINUX_RENAMEAT2_FN
+
+
+def _linux_call_renameat2(old_fd, old_name, new_fd, new_name):
+    """调用绑定父目录 fd 的 renameat2(RENAME_NOREPLACE)；无安全回退，返回 (rc, errno)。"""
+    b1 = old_name if isinstance(old_name, bytes) else os.fsencode(old_name)
+    b2 = new_name if isinstance(new_name, bytes) else os.fsencode(new_name)
+    last_err = errno.ENOSYS
+    fn = _linux_renameat2_fn()
+    if fn is not None:
+        ctypes.set_errno(0)
+        rc = int(fn(old_fd, b1, new_fd, b2, _LINUX_RENAME_NOREPLACE))
+        if rc == 0:
+            return 0, 0
+        last_err = ctypes.get_errno() or errno.EIO
+        if last_err != errno.ENOSYS:
+            return -1, last_err
+    try:
+        machine = os.uname().machine.lower()
+    except (AttributeError, OSError):
+        machine = ''
+    nr = _LINUX_SYS_RENAMEAT2.get(machine)
+    syscall = getattr(_linux_libc(), 'syscall', None)
+    if nr is None or syscall is None:
+        return -1, last_err or errno.ENOSYS
+    syscall.restype = ctypes.c_long
+    ctypes.set_errno(0)
+    rc = int(syscall(ctypes.c_long(nr), ctypes.c_int(old_fd), ctypes.c_char_p(b1),
+                     ctypes.c_int(new_fd), ctypes.c_char_p(b2),
+                     ctypes.c_uint(_LINUX_RENAME_NOREPLACE)))
+    if rc == 0:
+        return 0, 0
+    return -1, ctypes.get_errno() or errno.EIO
+
+
+def _linux_close_fds(fds):
+    for fd in reversed(list(fds)):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _linux_abs_text(path):
+    text = os.path.abspath(os.fspath(path))
+    if not text.startswith('/'):
+        raise ValueError('not an absolute Linux path')
+    if text.startswith('//'):
+        raise ValueError('double leading slash refused')
+    return text
+
+
+def _linux_dir_components(dir_path):
+    text = _linux_abs_text(dir_path)
+    if text == '/':
+        return text, []
+    parts = Path(text).parts
+    if not parts or parts[0] != '/':
+        raise ValueError('invalid Linux directory path')
+    comps = []
+    for part in parts[1:]:
+        if part in ('', '/', '.', '..'):
+            raise ValueError('invalid Linux path component')
+        raw = os.fsencode(part)
+        if not raw or raw in (b'.', b'..') or b'/' in raw or b'\x00' in raw:
+            raise ValueError('invalid Linux path component')
+        comps.append((part, raw))
+    return text, comps
+
+
+def _linux_split_parent(path):
+    text = _linux_abs_text(path)
+    if text == '/':
+        raise ValueError('root path refused')
+    parent, name = os.path.split(text)
+    parent = parent or '/'
+    if not name or name in ('.', '..'):
+        raise ValueError('invalid Linux basename')
+    raw = os.fsencode(name)
+    if b'/' in raw or b'\x00' in raw:
+        raise ValueError('invalid Linux basename')
+    return parent, name, raw
+
+
+def _linux_open_dir_chain(dir_path):
+    text, comps = _linux_dir_components(dir_path)
+    if not _LINUX_O_PATH or not _LINUX_O_DIRECTORY or not _LINUX_O_NOFOLLOW:
+        raise _linux_refused('O_PATH/O_DIRECTORY/O_NOFOLLOW unavailable; refused')
+    flags = _LINUX_O_PATH | _LINUX_O_DIRECTORY | _LINUX_O_NOFOLLOW | _LINUX_O_CLOEXEC
+    fds, chain = [], []
+    try:
+        root_fd = os.open('/', flags)
+        fds.append(root_fd)
+        st = os.fstat(root_fd)
+        if not stat.S_ISDIR(st.st_mode) or not st.st_ino:
+            raise _linux_refused('root directory is not verifiable')
+        chain.append({'path': '/', 'dev': int(st.st_dev), 'ino': int(st.st_ino)})
+        cur = '/'
+        for name, raw in comps:
+            fd = os.open(raw, flags, dir_fd=fds[-1])
+            fds.append(fd)
+            st = os.fstat(fd)
+            cur = cur.rstrip('/') + '/' + name
+            if not stat.S_ISDIR(st.st_mode) or not st.st_ino:
+                raise _linux_refused(f'ancestor is not verifiable directory: {cur}')
+            chain.append({'path': cur, 'dev': int(st.st_dev), 'ino': int(st.st_ino)})
+        return fds, chain
+    except OSError:
+        _linux_close_fds(fds)
+        raise
+    except Exception:
+        _linux_close_fds(fds)
+        raise
+
+
+def _linux_chain_pairs(items):
+    if not isinstance(items, list):
+        raise _linux_refused('invalid ancestor chain token; refused')
+    pairs = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get('path'), str) or not item.get('path'):
+            raise _linux_refused('invalid ancestor token; refused')
+        if 'type' in item and item.get('type') != 'dir':
+            raise _linux_refused('invalid ancestor type; refused')
+        key = _path_key(item['path'])
+        dev, ino = item.get('dev'), item.get('ino')
+        if type(dev) is not int or type(ino) is not int or ino <= 0 or dev < 0:
+            raise _linux_refused('invalid ancestor identity; refused')
+        if key in pairs:
+            raise _linux_refused('duplicate ancestor token; refused')
+        pairs[key] = (dev, ino)
+    return pairs
+
+
+def _linux_verify_source_ancestors(chain, expected_ancestors):
+    if expected_ancestors is None:
+        return
+    actual = _linux_chain_pairs(chain)
+    expected = _linux_chain_pairs(expected_ancestors)
+    for key, value in expected.items():
+        if actual.get(key) != value:
+            raise _linux_refused(f'source ancestor identity changed: {key}')
+
+
+def _linux_verify_chain_equal(chain, expected_chain, label):
+    if _linux_chain_pairs(chain) != _linux_chain_pairs(expected_chain):
+        raise _linux_refused(f'{label} ancestor identity changed before rename')
+
+
+class _LinuxIdentity:
+    __slots__ = ('dev', 'ino', 'is_dir', 'is_reg')
+
+    def __init__(self, st):
+        self.dev = int(st.st_dev)
+        self.ino = int(st.st_ino)
+        self.is_dir = stat.S_ISDIR(st.st_mode)
+        self.is_reg = stat.S_ISREG(st.st_mode)
+
+    def same_object(self, other):
+        return (isinstance(other, _LinuxIdentity)
+                and self.dev == other.dev and self.ino == other.ino
+                and self.is_dir == other.is_dir and self.is_reg == other.is_reg)
+
+
+class _LinuxBinding:
+    __slots__ = ('src_key', 'dst_key', 'source', 'token', 'src_chain', 'dst_chain')
+
+    def __init__(self, src_key, dst_key, source, token, src_chain, dst_chain):
+        self.src_key, self.dst_key = src_key, dst_key
+        self.source, self.token = source, token
+        self.src_chain, self.dst_chain = src_chain, dst_chain
+
+
+def _linux_hash_fd(fd):
+    os.lseek(fd, 0, os.SEEK_SET)
+    digest = hashlib.sha256()
+    while True:
+        try:
+            chunk = os.read(fd, 1024 * 1024)
+        except InterruptedError:
+            continue
+        if not chunk:
+            break
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _linux_open_source(parent_fd, name, token):
+    if not isinstance(token, dict):
+        raise _linux_refused('invalid source token; refused')
+    opath = os.open(name, _LINUX_O_PATH | _LINUX_O_NOFOLLOW | _LINUX_O_CLOEXEC, dir_fd=parent_fd)
+    data = None
+    try:
+        st = os.fstat(opath)
+        if stat.S_ISLNK(st.st_mode) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+            raise _linux_refused(f'symlink/unsupported source refused: {os.fsdecode(name)}')
+        if not _fstat_matches_token(st, token):
+            raise _linux_refused(f'source identity/token mismatch: {os.fsdecode(name)}')
+        if stat.S_ISDIR(st.st_mode):
+            if token.get('type') != 'dir':
+                raise _linux_refused('source directory token mismatch; refused')
+            return opath, None, _LinuxIdentity(st)
+        if not isinstance(token.get('hash'), str):
+            raise _linux_refused(f'source hash evidence missing; handle binding refused: {os.fsdecode(name)}')
+        data = os.open(name, os.O_RDONLY | _LINUX_O_NOFOLLOW | _LINUX_O_NONBLOCK | _LINUX_O_CLOEXEC,
+                       dir_fd=parent_fd)
+        dst = os.fstat(data)
+        if (not stat.S_ISREG(dst.st_mode) or int(dst.st_dev) != int(st.st_dev)
+                or int(dst.st_ino) != int(st.st_ino) or not _fstat_matches_token(dst, token)):
+            raise _linux_refused(f'source changed before fd hash: {os.fsdecode(name)}')
+        digest = _linux_hash_fd(data)
+        after = os.fstat(data)
+        if ((int(after.st_dev), int(after.st_ino), int(after.st_size), int(after.st_mtime_ns))
+                != (int(st.st_dev), int(st.st_ino), int(st.st_size), int(st.st_mtime_ns))
+                or digest != token.get('hash')):
+            raise _linux_refused(f'source content changed or hash mismatch: {os.fsdecode(name)}')
+        return opath, data, _LinuxIdentity(after)
+    except Exception:
+        if data is not None:
+            try: os.close(data)
+            except OSError: pass
+        try: os.close(opath)
+        except OSError: pass
+        raise
+
+
+def _linux_capture_destination_anchor(src, dst, expected_source_ancestors=None):
+    if not sys.platform.startswith('linux'):
+        return None
+    try:
+        parent_text, _, _ = _linux_split_parent(dst)
+        fds, chain = _linux_open_dir_chain(parent_text)
+        _linux_close_fds(fds)
+        return chain
+    except (NativeRenameRefused, NativeRenameUncertain):
+        raise
+    except ValueError as exc:
+        raise _linux_refused(f'linux destination path refused: {exc}') from exc
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return None
+        raise _linux_refused(f'linux destination ancestor anchor refused: {exc}') from exc
+
+
+def _linux_capture_binding(src, dst, token, *, expected_ancestors=None, dst_anchor=None):
+    src, dst = Path(src).absolute(), Path(dst).absolute()
+    if not isinstance(token, dict) or _path_key(src) == _path_key(dst):
+        raise _linux_refused('invalid source token or same source/destination path; refused')
+    src_fds, dst_fds, source_fds = [], [], []
+    try:
+        src_parent_text, src_name, src_raw = _linux_split_parent(src)
+        dst_parent_text, dst_name, dst_raw = _linux_split_parent(dst)
+        src_fds, src_chain = _linux_open_dir_chain(src_parent_text)
+        dst_fds, dst_chain = _linux_open_dir_chain(dst_parent_text)
+        _linux_verify_source_ancestors(src_chain, expected_ancestors)
+        if dst_anchor is not None:
+            _linux_verify_chain_equal(dst_chain, dst_anchor, 'destination')
+        opath, data, ident = _linux_open_source(src_fds[-1], src_raw, token)
+        source_fds.extend(fd for fd in (opath, data) if fd is not None)
+        return _LinuxBinding(
+            _path_key(src), _path_key(dst), ident, dict(token),
+            [dict(x) for x in src_chain], [dict(x) for x in dst_chain],
+        )
+    except (NativeRenameRefused, NativeRenameUncertain):
+        raise
+    except ValueError as exc:
+        raise _linux_refused(f'invalid Linux path; refused: {exc}') from exc
+    except OSError as exc:
+        raise _linux_refused(f'Linux fd binding refused: {exc}') from exc
+    finally:
+        _linux_close_fds(source_fds)
+        _linux_close_fds(dst_fds)
+        _linux_close_fds(src_fds)
+
+
+def _linux_error_verifies_no_mutation(src_parent_fd, src_name, binding, err):
+    if err not in _LINUX_DEFINITE_REFUSAL_ERRNOS:
+        return False
+    try:
+        st = os.stat(src_name, dir_fd=src_parent_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+        return False
+    if (int(st.st_dev), int(st.st_ino)) != (binding.source.dev, binding.source.ino):
+        return False
+    return stat.S_ISDIR(st.st_mode) == binding.source.is_dir
+
+
+def _linux_execute_rename(src, dst, binding):
+    src, dst = Path(src).absolute(), Path(dst).absolute()
+    if not isinstance(binding, _LinuxBinding):
+        raise _linux_refused('missing Linux binding; refused')
+    if binding.src_key != _path_key(src) or binding.dst_key != _path_key(dst):
+        raise _linux_refused('Linux binding path mismatch; refused')
+    if binding.src_key == binding.dst_key:
+        raise _linux_refused('source and destination are the same path; refused')
+    try:
+        src_parent_text, src_name, src_raw = _linux_split_parent(src)
+        dst_parent_text, dst_name, dst_raw = _linux_split_parent(dst)
+    except ValueError as exc:
+        raise _linux_refused(f'invalid Linux path; refused: {exc}') from exc
+    fds, source_fds = [], []
+    kernel_attempted = False
+    completed = False
+    try:
+        src_fds, src_chain = _linux_open_dir_chain(src_parent_text)
+        fds.extend(src_fds)
+        dst_fds, dst_chain = _linux_open_dir_chain(dst_parent_text)
+        fds.extend(dst_fds)
+        _linux_verify_chain_equal(src_chain, binding.src_chain, 'source')
+        _linux_verify_chain_equal(dst_chain, binding.dst_chain, 'destination')
+        src_parent_fd, dst_parent_fd = src_fds[-1], dst_fds[-1]
+        opath, data, ident = _linux_open_source(src_parent_fd, src_raw, binding.token)
+        source_fds.extend(fd for fd in (opath, data) if fd is not None)
+        if not ident.same_object(binding.source):
+            raise _linux_refused(f'source native identity changed before rename: {src}')
+        try:
+            near = os.stat(src_raw, dir_fd=src_parent_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise _linux_refused(f'source entry missing/changed before rename: {exc}') from exc
+        if (stat.S_ISLNK(near.st_mode)
+                or not (stat.S_ISREG(near.st_mode) or stat.S_ISDIR(near.st_mode))
+                or (int(near.st_dev), int(near.st_ino)) != (binding.source.dev, binding.source.ino)):
+            raise _linux_refused(f'source basename changed at rename boundary: {src}')
+        kernel_attempted = True
+        rc, err = _linux_call_renameat2(src_parent_fd, src_raw, dst_parent_fd, dst_raw)
+        if rc != 0:
+            if _linux_error_verifies_no_mutation(src_parent_fd, src_raw, binding, err):
+                message = f'renameat2(RENAME_NOREPLACE) refused; errno {_linux_errno_name(err)}'
+                if err in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP,
+                           getattr(errno, 'EOPNOTSUPP', errno.ENOTSUP)):
+                    message += '; filesystem/kernel does not support no-replace rename (no fallback)'
+                raise NativeRenameRefused(message)
+            raise NativeRenameUncertain(
+                f'Linux renameat2 outcome uncertain (errno {_linux_errno_name(err)}); manual review required')
+        completed = True
+        try:
+            dest_fd = os.open(dst_raw, _LINUX_O_PATH | _LINUX_O_NOFOLLOW | _LINUX_O_CLOEXEC, dir_fd=dst_parent_fd)
+        except OSError as exc:
+            raise NativeRenameUncertain(f'destination open failed after rename: {exc}') from exc
+        fds.append(dest_fd)
+        dst_st = os.fstat(dest_fd)
+        if (stat.S_ISLNK(dst_st.st_mode)
+                or (int(dst_st.st_dev), int(dst_st.st_ino), stat.S_ISDIR(dst_st.st_mode))
+                != (binding.source.dev, binding.source.ino, binding.source.is_dir)):
+            raise NativeRenameUncertain('destination path does not resolve to the bound source object')
+        try:
+            st_src_after = os.stat(src_raw, dir_fd=src_parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            st_src_after = None
+        except OSError as exc:
+            raise NativeRenameUncertain(f'source entry check failed after rename: {exc}') from exc
+        if st_src_after is not None:
+            raise NativeRenameUncertain('source path still exists after fd-bound rename')
+        opath_st = os.fstat(opath)
+        if (int(opath_st.st_dev), int(opath_st.st_ino)) != (binding.source.dev, binding.source.ino):
+            raise NativeRenameUncertain('source fd identity changed after rename')
+        if binding.source.is_reg:
+            if data is None:
+                raise NativeRenameUncertain('source data fd missing after rename')
+            data_st = os.fstat(data)
+            if (not stat.S_ISREG(data_st.st_mode) or int(data_st.st_dev) != binding.source.dev
+                    or int(data_st.st_ino) != binding.source.ino
+                    or int(data_st.st_size) != binding.token.get('size')
+                    or _linux_hash_fd(data) != binding.token.get('hash')):
+                raise NativeRenameUncertain('source content size/hash changed after rename')
+        try:
+            chk_src_fds, chk_src_chain = _linux_open_dir_chain(src_parent_text)
+            _linux_close_fds(chk_src_fds)
+            chk_dst_fds, chk_dst_chain = _linux_open_dir_chain(dst_parent_text)
+            _linux_close_fds(chk_dst_fds)
+        except Exception as exc:
+            raise NativeRenameUncertain(f'bound ancestor path unavailable after rename: {exc}') from exc
+        try:
+            _linux_verify_chain_equal(chk_src_chain, binding.src_chain, 'source')
+            _linux_verify_chain_equal(chk_dst_chain, binding.dst_chain, 'destination')
+        except NativeRenameRefused as exc:
+            raise NativeRenameUncertain(f'bound ancestor path changed after rename: {exc}') from exc
+        return {'method': 'renameat2_noreplace'}
+    except (NativeRenameRefused, NativeRenameUncertain):
+        raise
+    except OSError as exc:
+        if completed or kernel_attempted:
+            raise NativeRenameUncertain(f'Linux fd-bound rename failed after attempt: {exc}') from exc
+        raise _linux_refused(f'Linux fd-bound rename refused: {exc}') from exc
+    finally:
+        _linux_close_fds(source_fds)
+        _linux_close_fds(fds)
+
+
+def _linux_open_copy_source(src, expected):
+    """以绑定父目录 fd 打开复制源并核对身份/哈希前置条件；返回 (持有 fds, 数据 fd)。"""
+    parent_text, _, raw = _linux_split_parent(src)
+    held = []
+    try:
+        chain_fds, chain = _linux_open_dir_chain(parent_text)
+        held.extend(chain_fds)
+        _linux_verify_source_ancestors(chain, _ancestor_identities(src))
+        data = os.open(raw, os.O_RDONLY | _LINUX_O_NOFOLLOW | _LINUX_O_NONBLOCK | _LINUX_O_CLOEXEC,
+                       dir_fd=chain_fds[-1])
+        held.append(data)
+        st = os.fstat(data)
+        if (not stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)
+                or (int(st.st_dev), int(st.st_ino), int(st.st_size), int(st.st_mtime_ns), int(st.st_ctime_ns))
+                != (expected.get('dev'), expected.get('ino'), expected.get('size'),
+                    expected.get('mtime_ns'), expected.get('ctime_ns'))):
+            raise _linux_refused('copy source identity changed before bound read; refused')
+        return held, data
+    except Exception:
+        _linux_close_fds(held)
+        raise
+
+
+def _linux_execute_rmdir_bound(path, token):
+    path = Path(path).absolute()
+    try:
+        parent_text, _, raw = _linux_split_parent(path)
+    except ValueError as exc:
+        raise _linux_refused(f'invalid Linux directory path; refused: {exc}') from exc
+    fds, target_fds = [], []
+    kernel_attempted = False
+    completed = False
+    try:
+        fds, chain = _linux_open_dir_chain(parent_text)
+        _linux_verify_source_ancestors(chain, _ancestor_identities(path))
+        parent_fd = fds[-1]
+        target_fd = os.open(raw, _LINUX_O_PATH | _LINUX_O_DIRECTORY | _LINUX_O_NOFOLLOW | _LINUX_O_CLOEXEC,
+                            dir_fd=parent_fd)
+        target_fds.append(target_fd)
+        st = os.fstat(target_fd)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or not _fstat_matches_token(st, token):
+            raise _linux_refused('empty directory identity changed before rmdir; refused')
+        try:
+            near = os.stat(raw, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise _linux_refused(f'directory entry missing/changed before rmdir: {exc}') from exc
+        if (stat.S_ISLNK(near.st_mode) or not stat.S_ISDIR(near.st_mode)
+                or (int(near.st_dev), int(near.st_ino)) != (int(token.get('dev')), int(token.get('ino')))):
+            raise _linux_refused('directory basename changed at rmdir boundary; refused')
+        kernel_attempted = True
+        try:
+            os.rmdir(raw, dir_fd=parent_fd)
+        except OSError as exc:
+            err = exc.errno or errno.EIO
+            try:
+                st_after = os.stat(raw, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                st_after = None
+            except OSError:
+                st_after = False
+            if (st_after not in (None, False) and stat.S_ISDIR(st_after.st_mode)
+                    and (int(st_after.st_dev), int(st_after.st_ino)) == (int(token.get('dev')), int(token.get('ino')))
+                    and err in _LINUX_DEFINITE_REFUSAL_ERRNOS):
+                raise _linux_refused(f'rmdir refused; errno {_linux_errno_name(err)}') from exc
+            raise NativeRenameUncertain(
+                f'Linux rmdir outcome uncertain (errno {_linux_errno_name(err)}); manual review required') from exc
+        completed = True
+        try:
+            st_gone = os.stat(raw, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            st_gone = None
+        except OSError as exc:
+            raise NativeRenameUncertain(f'directory removal check failed after rmdir: {exc}') from exc
+        if st_gone is not None:
+            raise NativeRenameUncertain('directory still exists after fd-bound rmdir')
+        try:
+            original_after = os.fstat(target_fd)
+        except FileNotFoundError:
+            original_after = None
+        except OSError as exc:
+            raise NativeRenameUncertain(f'original directory check failed after rmdir: {exc}') from exc
+        if original_after is not None and original_after.st_nlink > 1:
+            raise NativeRenameUncertain(
+                'original directory still linked after rmdir; basename replacement suspected; manual review required')
+        return {'method': 'linux_rmdir_fd'}
+    except (NativeRenameRefused, NativeRenameUncertain):
+        raise
+    except OSError as exc:
+        if completed or kernel_attempted:
+            raise NativeRenameUncertain(f'Linux fd-bound rmdir failed after attempt: {exc}') from exc
+        raise _linux_refused(f'Linux fd-bound rmdir refused: {exc}') from exc
+    finally:
+        _linux_close_fds(target_fds)
+        _linux_close_fds(fds)
+
+
 def rename_noreplace(src, dst):
-    """内核级不覆盖改名，文件和目录均支持；Windows 只走句柄绑定原语，不退回路径式改名。"""
+    """内核级不覆盖改名，文件和目录均支持；Windows/Linux 只走句柄/fd 绑定原语，不退回路径式改名。"""
     src, dst = Path(src).absolute(), Path(dst).absolute()
     if os.name == 'nt':
         try:
@@ -630,17 +1168,22 @@ def rename_noreplace(src, dst):
         snapshot = identity(src, _digest)
         binding = _capture_rename_binding(src, dst, snapshot)
         return _execute_handle_rename(src, dst, binding)
-    no_links(src); no_links(dst)
     if sys.platform.startswith('linux'):
-        api = getattr(ctypes.CDLL(None, use_errno=True), 'renameat2', None)
-        if api is None:
-            raise OSError(errno.ENOTSUP, 'renameat2 no-replace unavailable; refused')
-        api.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-        api.restype = ctypes.c_int
-        if api(-100, os.fsencode(src), -100, os.fsencode(dst), 1):
-            e = ctypes.get_errno(); raise OSError(e, os.strerror(e), str(dst))
-    else:
-        raise OSError(errno.ENOTSUP, 'atomic no-replace unsupported; refused')
+        try:
+            no_links(src); no_links(dst)
+        except OSError as exc:
+            raise _linux_refused(f'link/symlink path refused: {exc}') from exc
+        binding = _RENAME_EXPECTATION.get()
+        if binding is not None:
+            if (not isinstance(binding, _LinuxBinding)
+                    or binding.src_key != _path_key(src) or binding.dst_key != _path_key(dst)):
+                raise _linux_refused('Linux rename expectation binding mismatch; refused')
+            return _linux_execute_rename(src, dst, binding)
+        snapshot = identity(src, _digest)
+        binding = _linux_capture_binding(src, dst, snapshot)
+        return _linux_execute_rename(src, dst, binding)
+    no_links(src); no_links(dst)
+    raise OSError(errno.ENOTSUP, 'atomic no-replace unsupported; refused')
 
 
 def in_frozen_extraction(path):
@@ -723,6 +1266,14 @@ def owned(path, expected, hasher):
         return identity_matches(identity(path, hasher), expected)
     except OSError:
         return False
+
+
+def _moved_identity_matches(actual, expected):
+    """跨目录改名后的对象身份核对；Linux 网络挂载改名可能只刷新 mtime，内容仍须精确匹配哈希。"""
+    if (sys.platform.startswith('linux') and isinstance(actual, dict) and isinstance(expected, dict)
+            and expected.get('type') == 'file'):
+        return all(actual.get(k) == expected.get(k) for k in ('dev', 'ino', 'type', 'size', 'hash'))
+    return identity_matches(actual, expected, moved=True)
 
 
 def preserve_times(source, output):
@@ -877,6 +1428,8 @@ class SafeRecorder:
                 if expected_source_native is not None and not _same_native_record(native_source.record(), expected_source_native):
                     raise OSError('source native identity changed before reverse operation')
                 dst_anchor = _capture_destination_anchor(src, dst, source_ancestors)
+            elif sys.platform.startswith('linux'):
+                dst_anchor = _linux_capture_destination_anchor(src, dst, source_ancestors)
             intent_extra = {**extra,'source_identity':snapshot,'source_ancestors':source_ancestors}
             if native_source is not None:
                 intent_extra['source_native_identity'] = native_source.record()
@@ -891,6 +1444,10 @@ class SafeRecorder:
                 binding = _capture_rename_binding(
                     src, dst, snapshot, expected_ancestors=source_ancestors,
                     source_native=native_source, dst_anchor=dst_anchor,
+                )
+            elif sys.platform.startswith('linux'):
+                binding = _linux_capture_binding(
+                    src, dst, snapshot, expected_ancestors=source_ancestors, dst_anchor=dst_anchor,
                 )
             self.checkpoint('before_rename',intent)
             if not owned(src,snapshot,self.hasher): raise OSError('source changed at rename boundary')
@@ -907,7 +1464,7 @@ class SafeRecorder:
             extra['dest_identity'] = identity(dst,self.hasher)
             extra['dest_ancestors'] = _ancestor_identities(dst)
             # 同卷改名后，源的 dev/ino 身份必须保持不变。
-            if not identity_matches(extra['dest_identity'], snapshot, moved=True):
+            if not _moved_identity_matches(extra['dest_identity'], snapshot):
                 raise OSError('renamed object identity mismatch; manual review')
             if os.name == 'nt':
                 dest_native = _native_result_record(move_result, dst)
@@ -916,6 +1473,9 @@ class SafeRecorder:
                 if isinstance(move_result, dict) and move_result.get('method'):
                     extra['native_rename_method'] = move_result.get('method')
                 extra['dest_native_identity'] = dest_native
+            elif sys.platform.startswith('linux'):
+                if isinstance(move_result, dict) and move_result.get('method'):
+                    extra['native_rename_method'] = move_result.get('method')
             receipt = self.record('rename',kind,src,dst,extra=extra)
             if extra.get('recovery_action'): self.checkpoint('receipt_durable', receipt)
             return True
@@ -938,24 +1498,44 @@ class SafeRecorder:
         if self.dry_run:
             for k in ['src_hash','dest_hash','old_hash']: extra.pop(k,None)
             self.record('copy',kind,logical_src,dst,extra={**extra,'hash_skipped':'dry_run'}); return True
+        source_held = []
         try:
             before = identity(src,self.hasher); digest = before['hash']
+            source_fd = None
+            if sys.platform.startswith('linux'):
+                source_held, source_fd = _linux_open_copy_source(src, before)
             temp = dst.parent / ('.anime_renamer_partial_'+uuid.uuid4().hex)
             intent = self._intent('copy',kind,logical_src,dst,{**extra,'read_src':str(src),'src_hash':digest,'source_identity':before,'private_temp':str(temp)})
             extra={**intent}; extra.pop('event',None)
             no_links(dst); dst.parent.mkdir(parents=True,exist_ok=True); no_links(dst)
-            with src.open('rb') as source, temp.open('xb') as out:
-                self._append({**intent,'event':'phase','phase':'temp_created'}); self.checkpoint('temp_created',intent)
-                shutil.copyfileobj(source,out,1024*1024); out.flush(); preserve_times(source, out); os.fsync(out.fileno())
+            if sys.platform.startswith('linux'):
+                with os.fdopen(os.dup(source_fd),'rb') as source_stream, temp.open('xb') as out:
+                    self._append({**intent,'event':'phase','phase':'temp_created'}); self.checkpoint('temp_created',intent)
+                    shutil.copyfileobj(source_stream,out,1024*1024); out.flush(); preserve_times(source_stream, out); os.fsync(out.fileno())
+            else:
+                with src.open('rb') as source, temp.open('xb') as out:
+                    self._append({**intent,'event':'phase','phase':'temp_created'}); self.checkpoint('temp_created',intent)
+                    shutil.copyfileobj(source,out,1024*1024); out.flush(); preserve_times(source, out); os.fsync(out.fileno())
             self.checkpoint('temp_written',intent)
+            if sys.platform.startswith('linux'):
+                st_now = os.fstat(source_fd)
+                if (not stat.S_ISREG(st_now.st_mode)
+                        or (int(st_now.st_dev), int(st_now.st_ino), int(st_now.st_size), int(st_now.st_mtime_ns), int(st_now.st_ctime_ns))
+                        != (before.get('dev'), before.get('ino'), before.get('size'), before.get('mtime_ns'), before.get('ctime_ns'))):
+                    raise OSError('source changed during bound copy; private temp retained')
             if self.hasher(temp)!=digest or not owned(src,before,self.hasher):
                 raise OSError('source changed or partial-copy checksum failed; private temp retained')
             extra['temp_identity']=identity(temp,self.hasher); extra['dest_hash']=digest
+            if extra['temp_identity'].get('hash') != digest:
+                raise OSError('private temp checksum changed before publish; manual review')
             binding = None
             if os.name == 'nt':
                 temp_ancestors = _ancestor_identities(temp)
                 binding = _capture_rename_binding(temp, dst, extra['temp_identity'], expected_ancestors=temp_ancestors)
                 extra['temp_native_identity'] = binding.source.record()
+            elif sys.platform.startswith('linux'):
+                temp_ancestors = _ancestor_identities(temp)
+                binding = _linux_capture_binding(temp, dst, extra['temp_identity'], expected_ancestors=temp_ancestors)
             self._append({**extra,'event':'phase','phase':'publish_intent'})
             self.checkpoint('before_publish',extra)
             if not owned(temp,extra['temp_identity'],self.hasher) or not owned(src,before,self.hasher):
@@ -970,7 +1550,7 @@ class SafeRecorder:
             self.checkpoint('published_before_result',extra)
             sync_parent(dst)
             extra['dest_identity']=identity(dst,self.hasher)
-            if not identity_matches(extra['dest_identity'], extra['temp_identity'], moved=True):
+            if not _moved_identity_matches(extra['dest_identity'], extra['temp_identity']):
                 raise OSError('published copy ownership/content changed; manual review')
             if os.name == 'nt':
                 dest_native = _native_result_record(move_result, dst)
@@ -979,6 +1559,9 @@ class SafeRecorder:
                 if isinstance(move_result, dict) and move_result.get('method'):
                     extra['native_rename_method'] = move_result.get('method')
                 extra['dest_native_identity'] = dest_native
+            elif sys.platform.startswith('linux'):
+                if isinstance(move_result, dict) and move_result.get('method'):
+                    extra['native_rename_method'] = move_result.get('method')
             self.record('copy',kind,logical_src,dst,extra=extra); return True
         except JournalError: raise
         except (OSError,ValueError) as e:
@@ -989,6 +1572,9 @@ class SafeRecorder:
                 self.halted = True
                 raise JournalError('copy publication outcome uncertain; durable evidence retained; manual review required') from e
             return False
+        finally:
+            if source_held:
+                _linux_close_fds(source_held)
 
     def rmdir_empty(self,path,kind='empty_dir'):
         path=Path(path).absolute()
@@ -1002,7 +1588,11 @@ class SafeRecorder:
             extra={k:v for k,v in intent.items() if k!='event'}
             if not owned(path,snapshot,self.hasher): raise OSError('empty directory ownership changed')
             extra['mutation_attempted']=True
-            path.rmdir(); extra['mutation_completed']=True
+            if sys.platform.startswith('linux'):
+                _linux_execute_rmdir_bound(path, snapshot)
+            else:
+                path.rmdir()
+            extra['mutation_completed']=True
             self.checkpoint('rmdir_before_result',intent); sync_parent(path)
             self.record('rmdir',kind,path,extra=extra); return True
         except JournalError: raise
@@ -1324,7 +1914,7 @@ class _RenameReceipts:
             if not intent or any(intent.get(k) != rec.get(k) for k in ('op','kind','src','dst','origin_journal','source_identity','source_ancestors')): continue
             source, dest = rec.get('source_identity'), rec.get('dest_identity')
             kind = source.get('type') if isinstance(source, dict) else None
-            if kind not in ('file','dir') or not _receipt_token(source, kind) or not _receipt_token(dest, kind) or not identity_matches(dest, source, moved=True): continue
+            if kind not in ('file','dir') or not _receipt_token(source, kind) or not _receipt_token(dest, kind) or not _moved_identity_matches(dest, source): continue
             if rec.get('origin_journal') != str(self.parent): continue
             end = latest[oid]
             if not self._ok(end) and not (end.get('compensated') is True and end.get('compensation') == 'ok'): continue
@@ -1434,7 +2024,7 @@ class _RenameReceipts:
                 state = self.op_states[oid]
                 if not state['stack'] or state['stack'][-1] != oid or state['location'] != paths['dst'] or rec.get('source_identity') != state['token'] or (state['ancestors'] is not None and rec.get('source_ancestors') != state['ancestors']):
                     raise JournalError('reverse receipt breaks exact file lineage')
-                if not _receipt_token(rec.get('dest_identity')) or not identity_matches(rec['dest_identity'], rec['source_identity'], moved=True):
+                if not _receipt_token(rec.get('dest_identity')) or not _moved_identity_matches(rec['dest_identity'], rec['source_identity']):
                     raise JournalError('reverse receipt changed file identity')
                 state['stack'].pop()
                 state.update(location=paths['src'], token=rec['dest_identity'],

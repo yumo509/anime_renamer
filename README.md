@@ -1,4 +1,4 @@
-# anime_renamer v3.12.11
+# anime_renamer v3.13.0
 # 动漫批量重命名工具
 
 > 适配飞牛NAS / Plex / Emby / Jellyfin 刮削标准
@@ -9,9 +9,9 @@
 ![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg)
 
-> **当前版本（Windows 发布版）**：已通过 2026-12-17 Windows 发布验收（一次性合成夹具为主，含 TTY 菜单、CMD/PowerShell 宿主、本地 NTFS 与 NFS/SMB 挂载合成目录执行/回滚验证，详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)）。Linux 源码模式仍使用路径式 `renameat2`，**Linux F4 句柄/竞态适配尚未完成**，不把 Windows 验收等同于 Linux 同等安全保证。
+> **当前版本：v3.13.0（Windows + Linux）**。Windows 文件安全沿用 2026-12-17 发布验收的句柄绑定实现与验收记录（见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Windows 发布验收记录（2026-12-17）」）；本版完成 **Linux F4 适配**：Linux F4 已在 Ubuntu 24.04.1 LTS 的本地 xfs/tmpfs 与 SMB/CIFS 合成目录通过测试，NFS 挂载仅支持预览、执行/改名按失败关闭拒绝，详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Linux F4 适配与验证记录（2026-12-17）」。Linux 方案不能阻止同父目录源 basename 最终瞬间替换/原地改写，只能改名后读回检测并停止人工审核，不等同于 Windows 本地句柄绑定保证。
 >
-> **发布方式**：GitHub 仓库只发布源码（四个 `.py`、文档/配置与 `.github/workflows/build-exe.yml`），不提交预编译 EXE；推送 `v*` 标签或手动触发 Actions 时，工作流使用 Python 3.13 自动构建 Windows 单文件 EXE，并生成 ZIP 上传 Release / Actions Artifact。
+> **发布方式**：GitHub 仓库只发布源码（四个 `.py`、文档/配置与 `.github/workflows/build-exe.yml`），不提交预编译 EXE；推送 `v*` 标签或手动触发 Actions 时，工作流使用 Python 3.13.12 与固定依赖自动构建 Windows 单文件 EXE，并在打包后执行 EXE 冒烟检查，生成 ZIP 上传 Release / Actions Artifact。
 
 ## 📦 快速开始
 
@@ -84,7 +84,7 @@ python anime_renamer.py --rollback "D:\Anime\Downloads\rename_ops_20261217_12000
 无参数且输入、输出均为终端时进入菜单：
 
 ```text
-动漫批量重命名工具 v3.12.11
+动漫批量重命名工具 v3.13.0
 1. 传统重命名  2. 片源质量比对升级  0. 取消（默认）
 请选择（默认0）:
 ```
@@ -165,11 +165,11 @@ D:\Anime\Downloads\
 
 - **默认安全**：所有命令默认只预览；确认预览无误后再加 `--execute`（执行前会再次确认，自动化才使用 `--yes`）。真实媒体操作前请先预览、审核清单并做好备份。
 - **持久日志与回滚**：执行先写 JSONL 操作日志（意图/阶段/结果逐次落盘）；支持 `--rollback` 预览后再执行回滚。中断不自动恢复，请保留原日志/归档/临时副本供人工审核；不要手工删锁、改日志或盲目重跑。
-- **Windows 文件安全**：Windows 执行/回滚使用句柄绑定不覆盖改名原语（优先 128 位文件 ID，明确不支持时回退 64 位卷序列号+文件索引并记录后端），已在本地 NTFS、NFS、SMB 挂载合成目录及 Windows 发布验收中验证；跨主机/非协作远程写者不在保证内。
-- **Linux 现状**：Linux 源码模式仍使用路径式 `renameat2`，Linux F4 句柄/竞态适配尚未完成，不等同于 Windows 同等安全保证。
+- **Windows 文件安全**：Windows 执行/回滚使用句柄绑定不覆盖改名原语（优先 128 位文件 ID，明确不支持时回退 64 位卷序列号+文件索引并记录后端），已在本地 NTFS、NFS、SMB 挂载合成目录及 Windows 发布验收中验证；Linux 使用 fd 绑定目录链与源 fd 核对，见下一条；跨主机/非协作远程写者不在保证内。
+- **Linux 文件安全**：Linux 执行/回滚使用父目录 fd 链绑定与源/临时文件 fd 身份/哈希核对，经绑定父目录 fd 调用 `renameat2(RENAME_NOREPLACE)` 并在改名后读回目标身份；不支持 `RENAME_NOREPLACE` 的文件系统/内核（如 NFS 返回 `EINVAL`）明确拒绝、不回退普通 rename。已验证本地 xfs/tmpfs 与 SMB/CIFS（SMB 3.0）；NFS 挂载仅支持预览、执行/改名拒绝；同父目录源 basename 最终瞬间替换/原地改写只能提交后检测停审，跨主机/非协作远程写者不在保证内。
 - **保守留审**：身份/季数/双源季集冲突、多集文件、具名篇章/续作、字幕归属不明、不安全目标名、qB 未下完、探测失败等不会自动修改，会标待确认并写入审核输出。正确季数/名称不证明下载完成、内容身份或画质胜出。
 - **局部字形兼容**：内置有限逐字繁简兼容表，不是完整繁简转换；`乾/著/覆` 等语境仍有已知误转，详见 [CLI_USAGE.md](CLI_USAGE.md)。
-- **验证边界**：当前 Windows 发布验收以一次性合成夹具和只读真实小批预览为主，未执行真实媒体写入或全库预览；TTY 验收由 Windows ConPTY 伪控制台脚本驱动而非人工物理窗口；更详细的范围与限制见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+- **验证边界**：当前 Windows 发布验收以一次性合成夹具和只读真实小批预览为主；Linux F4 使用真实 Linux 合成测试（本地 xfs/tmpfs 与 SMB/CIFS 挂载；NFS 验证失败关闭拒绝），未执行真实媒体写入或全库预览，未构建/发布 Linux 冻结二进制；TTY 验收由 Windows ConPTY 伪控制台脚本驱动而非人工物理窗口；更详细的范围与限制见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 📄 开源协议
 

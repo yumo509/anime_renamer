@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-动漫批量重命名工具 v3.12.11 - 适配飞牛NAS / Plex / Emby / Jellyfin 刮削
+动漫批量重命名工具 v3.13.0 - 适配飞牛NAS / Plex / Emby / Jellyfin 刮削
 
 版权声明 / Copyright:
   (c) 2026 yumo509. All rights reserved.
@@ -30,6 +30,15 @@
   13. 独立的 upgrade 命令：按集比对来源与目标库画质，可逆替换/补缺
 
 
+
+v3.13.0 更新内容：
+#### Linux F4：fd 绑定改名、复制发布、回滚与 rmdir
+- Linux 新增目录 fd 链 + 源/临时 fd 身份/哈希 + renameat2(RENAME_NOREPLACE) 前后读回，覆盖改名、副本临时文件发布、回滚/恢复反向改名、直接 rename_noreplace 与 rmdir_empty；结果不确定按失败关闭写 WAL 并停止人工审核；不写 Windows 专用原生身份字段，WAL 结果记录 native_rename_method='renameat2_noreplace'。
+- 不支持 RENAME_NOREPLACE 的文件系统/内核（如 NFS 返回 EINVAL）明确拒绝、不回退普通 rename/link+unlink；Linux 残余边界：同父目录源 basename 最终瞬间替换/原地改写只能提交后检测停审，跨主机/非协作远程写者不在保证内。
+- 已在 Ubuntu 24.04.1 LTS 本地 xfs/tmpfs 与 SMB/CIFS 合成环境验证；NFS 挂载仅预览、执行拒绝；Linux/Windows 全量合成测试 698 项（OK，skipped=18，含 13 项 Linux F4 测试）；Linux 源码 CLI 合成验收（确认提示输入 y，未用 --yes）覆盖传统执行/回滚与 upgrade 复制/回滚。
+#### 发布工程加固与文档
+- requirements.txt 固定 requests==2.34.2 与 pyinstaller==6.22.3，GitHub Actions 固定 Python 3.13.12 并增加打包后 EXE 冒烟（帮助、非 TTY 无参数、一次性合成 upgrade 默认预览与来源哈希不变，不执行媒体修改）。
+- README/CLI_USAGE/PACKAGING_GUIDE/CHANGELOG 同步 v3.13.0、Linux F4 支持范围/残余边界与 NFS 策略；Windows 文件安全后端与 v3.12.11 验收记录保持兼容冻结。
 
 v3.12.11 更新内容：
 - 未发布 HOLD：同级目录续作标记不一致（含一边有一边无、季号集合不同）时，两侧目录均原地待确认，不改名、不移动文件、不改用对方标题。
@@ -112,12 +121,6 @@ v3.12.8 更新内容：
 - 仅报告变化，不改变匹配、画质或执行/回滚。新系列沿用当前目录名，不是 TMDB 官方命名；预览不证明下载完成。仍须人工核查作品、下载完成与内容，再另行决定是否执行。
 
 
-v3.12.7 更新内容：
-#### 🐛 修复
-- **具名篇章不再并进更短的系列前缀**：v3.12.6 预览中「赛马娘 芦毛灰姑娘 第2部分」S01E14–E23 被中等置信度匹配到目标库「赛马娘」，并规划为缺失集新增。正确的同作品目录「赛马娘 芦毛灰姑娘」已被「第N部分不并进未带该标记的主目录」挡住，但更短的系列前缀因 `titles_are_same_work` 的子串规则漏网。现在来源去掉末尾「第N部分」「追忆篇」等标记后，若仍比目标多出作品名，则待确认，不自动并进该前缀目录；若库中还有更完整但被挡住的目标，也不会回退到更短目录。
-- 不放宽匹配：战国妖狐 cour 仍可补进主目录；「爱书的下克上：为了成为图书管理员不择手段！」仍可匹配「爱书的下克上」；「住在拔作岛上的我应该如何是好？」仍可匹配「拔作岛」；「叹气的亡灵想隐退 第2部分」对主目录仍待确认；「赛马娘 Pretty Derby」与「赛马娘 / 赛马娘 芦毛灰姑娘」仍待确认。同轮冲突、标点目标冲突、目标多文件同集、年份冲突、探测失败、乡下大叔短名与带 ～ 的长官方标题保持待确认。
-
-
 源脚本仅保留最新5次更新；完整历史见 CHANGELOG.md 与 CHANGELOG_ARCHIVE.md。
 
 """
@@ -137,7 +140,7 @@ import requests
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict
 
-VERSION = "v3.12.11"
+VERSION = "v3.13.0"
 
 
 # ============== v2.3.1 跨平台兼容处理 ==============

@@ -4,6 +4,16 @@
 
 ---
 
+### [3.13.0] - 2026-12-18
+
+#### Linux F4：fd 绑定改名、复制发布、回滚与 rmdir
+- 实现：`file_safety.py` 为 Linux 新增与 Windows 句柄绑定并列的 fd 绑定原语，用于文件/目录改名、副本临时文件发布、回滚/恢复反向改名、直接 `rename_noreplace` 与 `rmdir_empty`。从 `/` 逐级 `openat(O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)` 打开并核对祖先目录 fd；源/临时文件以 `O_PATH|O_NOFOLLOW` 与 `O_RDONLY|O_NOFOLLOW|O_NONBLOCK` 核对 `(dev,ino)`、类型、元数据与 SHA-256；使用绑定父目录 fd 调用 `renameat2(RENAME_NOREPLACE)`，成功后从目标父目录 fd 读回目标身份、源项消失、文件大小/哈希及祖先路径链；失败或不符按 `NativeRenameRefused`/`NativeRenameUncertain` 处理，结果不确定即写 WAL 并停止人工审核。复制源读取改用绑定父目录 fd 读取；副本临时文件发布校验 `temp_identity` 哈希与源摘要一致；Linux 结果记录 `native_rename_method='renameat2_noreplace'`，复用既有 `dev/ino/hash/tree` 身份字段，不写 Windows 专用原生身份字段；旧日志仍按既有规则兼容。
+- 失败关闭与无回退：libc/原始 syscall 均不可用，或 `RENAME_NOREPLACE` 返回 `EINVAL/ENOSYS/ENOTSUP` 的文件系统/内核，明确拒绝执行，不回退普通 rename 或 link+unlink；WAL/日志不可写时仍在变更前停止。Linux 跨目录改名后的移动身份核对在文件内容哈希、大小、`dev/ino` 一致时忽略网络挂载可能刷新 `mtime` 的差异；原地改写/替换仍由内容哈希、目标 fd 身份读回与残余窗口审核规则发现。
+- 真实 Linux 探针与测试（合成夹具，未触碰真实媒体）：Ubuntu 24.04.1 LTS、内核 6.8.0-51-generic、Python 3.12.3、glibc 2.39；探针在 `/`（xfs）与 `/dev/shm`（tmpfs）13/13 通过，临时 SMB/CIFS（SMB 3.0）12/13 通过（唯一非关键 `/proc/self/fd` 重开在 cifs 返回 EINVAL，实现不依赖 procfs），临时 NFSv4.1 的 `renameat2` 相关测试全部返回 EINVAL。全量源码合成测试：Linux xfs/tmpfs 与 Windows 均 `Ran 698 tests` / `OK (skipped=18)`（含新增 Linux F4 测试 13 项；非 Linux 平台按平台跳过；原有 685 项 Windows 测试通过）；SMB 挂载上新增 Linux F4 测试 13/13 通过（测试夹具中的旧测试按平台更新了 rmdir 注入点）。Linux 源码 CLI 合成验收（一次性夹具，确认提示经 stdin 输入 `y`，未使用 `--yes`）：传统预览→执行 7 文件→回滚预览/执行/再次预览恢复原路径与原内容；`upgrade` 预览→执行复制→回滚移除新副本且来源不变；各步骤退出 0，WAL 的 rename/copy 结果均 `ok` 且方法为 `renameat2_noreplace`。
+- 支持范围与残余边界：Linux 支持本地文件系统（xfs、tmpfs 已验证；ext4/btrfs 按内核支持）与已验证 SMB/CIFS 挂载；NFS 挂载仅支持预览，执行改名/复制发布/回滚明确拒绝，建议在 NAS 本机本地文件系统运行。同父目录源 basename 在最后一次源项检查与 `renameat2` 之间被非协作写者替换，或同 inode 被原地改写时，Linux 无 Windows 等价的强制删除共享/按句柄改名保证，无法提交前阻止，只能经目标 fd 身份/内容读回检测并停止人工审核，不自动补偿；`rmdir_empty` 同样只能在支持挂载上做 fd 绑定与替换检测。跨主机/非协作远程写者、目录内成员非原子冻结、崩溃/断电事务原子性不在保证内。
+- 发布状态：本变更与文档随 `v3.13.0` 发布；已发布 Windows `v3.12.11` 源码与标签保持冻结、不移动；未在 Linux 构建或发布冻结二进制包，Windows EXE 由 GitHub Actions 工作流在发布时重新构建；本地验证构建仅作验收证据、不提交仓库。
+- 发布工程加固：`requirements.txt` 固定 `requests==2.34.2` 与 `pyinstaller==6.22.3`（与本地验证构建环境一致），GitHub Actions 工作流固定 Python `3.13.12`；PyInstaller 打包后增加构建后 EXE 冒烟步骤（主 `--help` 版本检查、`upgrade --help` 的 `--qb-url` 检查、非 TTY 无参数安全退出、一次性合成 `upgrade` 默认预览并校验来源哈希不变；不执行媒体修改）；仍只由工作流在 `v*` 标签或手动触发时构建 ZIP 上传 Artifact/Release，仓库不提交 EXE/测试/验证产物。
+
 ### [3.12.11] - 2026-11-22
 #### 文档：精简 README 结构，突出快速开始与文档导航（2026-12-17）
 - 重构 README 为更清晰的首页排版：标题/简介/徽章与当前版本说明之后依次为快速开始、使用者需要自备什么、功能特点、交互界面、片源质量比对升级、输出结构、文档导航、仓库内容、安全说明与当前边界、开源协议、作者、免责声明和相关链接。
