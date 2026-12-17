@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-动漫批量重命名工具 v3.13.0 - 适配飞牛NAS / Plex / Emby / Jellyfin 刮削
+动漫批量重命名工具 v3.13.1 - 适配飞牛NAS / Plex / Emby / Jellyfin 刮削
 
 版权声明 / Copyright:
   (c) 2026 yumo509. All rights reserved.
@@ -30,6 +30,12 @@
   13. 独立的 upgrade 命令：按集比对来源与目标库画质，可逆替换/补缺
 
 
+
+v3.13.1 更新内容：
+#### 自动化测试门禁与发布工程加固
+- GitHub 仓库新增 tests/ 与 testdata/ 回归测试，并新增 .github/workflows/test.yml：push main、Pull Request 或手动触发时在 windows-latest 与 ubuntu-latest 上使用 Python 3.13.12 运行单元测试（测试只在临时目录使用合成夹具，不构建/发布 EXE，不触碰真实媒体）。
+- constraints.txt 固定全部传递依赖版本；打包与测试工作流统一按 constraints.txt 安装并将 pip 固定 25.3；GitHub Actions 全部固定到完整 commit SHA；打包工作流顶层权限收窄为 contents: read，仅构建发布 job 需要 contents: write，保留 v* 标签/手动触发、构建后 EXE 冒烟、ZIP/Artifact/Release 流程。
+- 运行逻辑与文件安全实现不变（file_safety.py、upgrade_review.py 与 v3.13.0 逐字节一致；quality_upgrade.py 仅模块文档字符串示例路径脱敏，可执行代码未改），版本号同步 v3.13.1、文档与工作流冒烟版本断言更新；文档/注释示例路径统一改为通用路径。
 
 v3.13.0 更新内容：
 #### Linux F4：fd 绑定改名、复制发布、回滚与 rmdir
@@ -114,13 +120,6 @@ v3.12.9 更新内容：
 - 现有同轮/标点/多文件/年份等审核优先保留；新防护只降级自动新增/替换。审核导出追加 identity_evidence 与两个专用原因码，记录原动作/原理由及候选。
 
 
-v3.12.8 更新内容：
-#### 执行前审核（NAS-2）
-- 清单追加 src_series/dst_series、候选目录、assignment_scope、稳定描述 audit_id/reason_code、画质分数、字幕路径；保留全部旧字段。系列级待确认可追踪来源与理由中提到的候选目标。
-- 显式 --archive 下导出全部计划/待确认/替换 CSV、新增分组 CSV 和完整 Markdown。CSV 为 UTF-8 BOM，防公式注入；JSON 保留原文。Windows/Linux 路径兼容，无新增依赖。
-- 仅报告变化，不改变匹配、画质或执行/回滚。新系列沿用当前目录名，不是 TMDB 官方命名；预览不证明下载完成。仍须人工核查作品、下载完成与内容，再另行决定是否执行。
-
-
 源脚本仅保留最新5次更新；完整历史见 CHANGELOG.md 与 CHANGELOG_ARCHIVE.md。
 
 """
@@ -140,7 +139,7 @@ import requests
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict
 
-VERSION = "v3.13.0"
+VERSION = "v3.13.1"
 
 
 # ============== v2.3.1 跨平台兼容处理 ==============

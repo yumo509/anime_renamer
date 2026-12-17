@@ -1,4 +1,4 @@
-# anime_renamer v3.13.0
+# anime_renamer v3.13.1
 # 动漫批量重命名工具
 
 > 适配飞牛NAS / Plex / Emby / Jellyfin 刮削标准
@@ -9,9 +9,9 @@
 ![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg)
 
-> **当前版本：v3.13.0（Windows + Linux）**。Windows 文件安全沿用 2026-12-17 发布验收的句柄绑定实现与验收记录（见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Windows 发布验收记录（2026-12-17）」）；本版完成 **Linux F4 适配**：Linux F4 已在 Ubuntu 24.04.1 LTS 的本地 xfs/tmpfs 与 SMB/CIFS 合成目录通过测试，NFS 挂载仅支持预览、执行/改名按失败关闭拒绝，详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Linux F4 适配与验证记录（2026-12-17）」。Linux 方案不能阻止同父目录源 basename 最终瞬间替换/原地改写，只能改名后读回检测并停止人工审核，不等同于 Windows 本地句柄绑定保证。
+> **当前版本：v3.13.1（Windows + Linux）**。本维护版不改变运行逻辑与文件安全实现，主要新增跨平台 GitHub Actions 回归测试门禁（Windows / Ubuntu 矩阵）、完整传递依赖锁定（`constraints.txt`）与 Actions commit SHA 固定，并把打包工作流权限收窄为仅构建发布任务需要写权限；详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「v3.13.1 自动化测试门禁与发布工程加固记录（2026-12-18）」与 [CHANGELOG.md](CHANGELOG.md)；同时将文档/注释中的历史示例路径统一改为通用占位路径。Windows 文件安全沿用 2026-12-17 发布验收的句柄绑定实现与验收记录（见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Windows 发布验收记录（2026-12-17）」）；**Linux F4 适配**已在 Ubuntu 24.04.1 LTS 的本地 xfs/tmpfs 与 SMB/CIFS 合成目录通过测试，NFS 挂载仅支持预览、执行/改名按失败关闭拒绝，详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Linux F4 适配与验证记录（2026-12-17）」。Linux 方案不能阻止同父目录源 basename 最终瞬间替换/原地改写，只能改名后读回检测并停止人工审核，不等同于 Windows 本地句柄绑定保证。
 >
-> **发布方式**：GitHub 仓库只发布源码（四个 `.py`、文档/配置与 `.github/workflows/build-exe.yml`），不提交预编译 EXE；推送 `v*` 标签或手动触发 Actions 时，工作流使用 Python 3.13.12 与固定依赖自动构建 Windows 单文件 EXE，并在打包后执行 EXE 冒烟检查，生成 ZIP 上传 Release / Actions Artifact。
+> **发布方式**：GitHub 仓库发布源码、测试与配置（四个 `.py`、文档、`requirements.txt`、`constraints.txt`、`tests/`、`testdata/` 与 `.github/workflows/`），不提交预编译 EXE；`tests/`、`testdata/` 仅用于 CI 回归测试，不会进入 EXE 或 Release ZIP。推送 `v*` 标签或手动触发打包工作流时，使用 Python 3.13.12 与锁定依赖自动构建 Windows 单文件 EXE，并在打包后执行 EXE 冒烟检查，生成 ZIP 上传 Release / Actions Artifact；push 到 `main`、Pull Request 或手动触发测试工作流时，在 Windows 与 Ubuntu 上运行源码回归测试。
 
 ## 📦 快速开始
 
@@ -84,7 +84,7 @@ python anime_renamer.py --rollback "D:\Anime\Downloads\rename_ops_20261217_12000
 无参数且输入、输出均为终端时进入菜单：
 
 ```text
-动漫批量重命名工具 v3.13.0
+动漫批量重命名工具 v3.13.1
 1. 传统重命名  2. 片源质量比对升级  0. 取消（默认）
 请选择（默认0）:
 ```
@@ -142,7 +142,7 @@ D:\Anime\Downloads\
 | 文档 | 内容 |
 |---|---|
 | [CLI_USAGE.md](CLI_USAGE.md) | 完整命令行参数、`upgrade`/qB/缓存说明、交互模式、退出码、审核输出、字幕/季数/多集/篇章等规则与安全边界 |
-| [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md) | 源码与 Windows EXE 构建/分发、外部 ffprobe、GitHub Actions 打包、文件安全模块、Windows 发布验收记录与已知边界 |
+| [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md) | 源码与 Windows EXE 构建/分发、外部 ffprobe、GitHub Actions 测试与打包、文件安全模块、Windows 发布验收记录与已知边界 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更、性能/修复/功能记录与当前发布收口说明 |
 | [CHANGELOG_ARCHIVE.md](CHANGELOG_ARCHIVE.md) | 早期版本与迁移的历史更新记录 |
 | [LICENSE](LICENSE) | MIT 开源协议 |
@@ -156,10 +156,13 @@ D:\Anime\Downloads\
 | `file_safety.py` | 传统改名与 `upgrade` 共用的文件安全后端：不覆盖提交、WAL 与保守回滚（仅标准库） |
 | `upgrade_review.py` | `upgrade` 审核字段与 CSV/Markdown 审核导出（由 `quality_upgrade.py` 调用） |
 | `requirements.txt` | 运行依赖 `requests` 与构建依赖 `pyinstaller`；普通源码运行只需安装 `requests` |
-| `.github/workflows/build-exe.yml` | GitHub Actions 自动打包工作流：`v*` 标签或手动触发时构建 EXE ZIP 上传 Artifact/Release |
+| `constraints.txt` | 完整传递依赖版本锁定；构建或测试可执行 `python -m pip install -r requirements.txt -c constraints.txt` |
+| `tests/`、`testdata/` | 源码合成回归测试与所需的历史繁简映射对照文件；只使用临时目录与合成夹具，不访问真实媒体、真实凭据或内网环境，不进入 EXE 或 Release ZIP |
+| `.github/workflows/build-exe.yml` | GitHub Actions 自动打包工作流：`v*` 标签或手动触发时使用 Python 3.13.12 与锁定依赖构建 EXE，执行构建后冒烟检查，生成 ZIP 上传 Artifact/Release |
+| `.github/workflows/test.yml` | GitHub Actions 回归测试工作流：`push` 到 `main`、Pull Request 或手动触发时在 Windows / Ubuntu 上以 Python 3.13.12 运行 `tests/` 单元测试，权限只读，不构建或发布 EXE |
 | 其他文档/配置 | `README.md`、`CLI_USAGE.md`、`PACKAGING_GUIDE.md`、`CHANGELOG.md`、`CHANGELOG_ARCHIVE.md`、`LICENSE`、`.gitignore` |
 
-> 源码发布包不包含 `tests/`、`testdata/`、`validation/` 或本地构建产物。缺少 `quality_upgrade.py` 会导致 `upgrade` 不可用；缺少 `file_safety.py` 主入口启动即失败；`upgrade_review.py` 缺失可能在清单/导出阶段报错。
+> Release ZIP 只包含单个 Windows EXE；`tests/`、`testdata/`、`constraints.txt` 与测试/打包工作流配置只存在于仓库，不会被 PyInstaller 打入 EXE，也不随 Release ZIP 分发。缺少 `quality_upgrade.py` 会导致 `upgrade` 不可用；缺少 `file_safety.py` 主入口启动即失败；`upgrade_review.py` 缺失可能在清单/导出阶段报错。
 
 ## 🛡️ 安全说明与当前边界
 
@@ -169,7 +172,7 @@ D:\Anime\Downloads\
 - **Linux 文件安全**：Linux 执行/回滚使用父目录 fd 链绑定与源/临时文件 fd 身份/哈希核对，经绑定父目录 fd 调用 `renameat2(RENAME_NOREPLACE)` 并在改名后读回目标身份；不支持 `RENAME_NOREPLACE` 的文件系统/内核（如 NFS 返回 `EINVAL`）明确拒绝、不回退普通 rename。已验证本地 xfs/tmpfs 与 SMB/CIFS（SMB 3.0）；NFS 挂载仅支持预览、执行/改名拒绝；同父目录源 basename 最终瞬间替换/原地改写只能提交后检测停审，跨主机/非协作远程写者不在保证内。
 - **保守留审**：身份/季数/双源季集冲突、多集文件、具名篇章/续作、字幕归属不明、不安全目标名、qB 未下完、探测失败等不会自动修改，会标待确认并写入审核输出。正确季数/名称不证明下载完成、内容身份或画质胜出。
 - **局部字形兼容**：内置有限逐字繁简兼容表，不是完整繁简转换；`乾/著/覆` 等语境仍有已知误转，详见 [CLI_USAGE.md](CLI_USAGE.md)。
-- **验证边界**：当前 Windows 发布验收以一次性合成夹具和只读真实小批预览为主；Linux F4 使用真实 Linux 合成测试（本地 xfs/tmpfs 与 SMB/CIFS 挂载；NFS 验证失败关闭拒绝），未执行真实媒体写入或全库预览，未构建/发布 Linux 冻结二进制；TTY 验收由 Windows ConPTY 伪控制台脚本驱动而非人工物理窗口；更详细的范围与限制见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+- **验证边界**：仓库 `tests/` 为本地/CI 合成回归测试（仅临时目录与合成夹具，无真实媒体、真实凭据或内网依赖）；当前 Windows 发布验收以一次性合成夹具和只读真实小批预览为主；Linux F4 使用真实 Linux 合成测试（本地 xfs/tmpfs 与 SMB/CIFS 挂载；NFS 验证失败关闭拒绝），未执行真实媒体写入或全库预览，未构建/发布 Linux 冻结二进制；TTY 验收由 Windows ConPTY 伪控制台脚本驱动而非人工物理窗口；更详细的范围与限制见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 📄 开源协议
 

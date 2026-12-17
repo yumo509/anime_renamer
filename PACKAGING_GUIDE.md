@@ -9,7 +9,7 @@
 ### 打包者需要自备
 1. Python 3.8+：[python.org](https://www.python.org/downloads/)（源码与本指南按 3.8+ 编写）
 2. 四个源码文件同目录：anime_renamer.py、quality_upgrade.py、upgrade_review.py、file_safety.py
-3. 构建依赖：PyInstaller（以及运行依赖 requests）。可用 pip install -r requirements.txt（其中固定 requests==2.34.2 与 pyinstaller==6.22.3），或分别安装。
+3. 构建依赖：PyInstaller（以及运行依赖 requests）。可用 pip install -r requirements.txt（其中固定 requests==2.34.2 与 pyinstaller==6.22.3；完整传递依赖见 constraints.txt），推荐按锁定版本安装：`python -m pip install -r requirements.txt -c constraints.txt`，或分别安装。
 4. 可选：可信 UPX 可执行文件（体积压缩）；不是 pip 依赖，不需要压缩可省略。
 5. 不要把真实 TMDB Key、qB 密码或私人路径写进将要分发的源码/资源。
 
@@ -17,14 +17,14 @@
 1. 安装 Python 3.8+：[python.org](https://www.python.org/downloads/)
 2. 安装依赖：
    ```powershell
-   pip install -r requirements.txt
+   pip install -r requirements.txt -c constraints.txt
    ```
-   或：pip install "requests==2.34.2" "pyinstaller==6.22.3"
+   或手工安装直接依赖：pip install "requests==2.34.2" "pyinstaller==6.22.3"（未锁定传递依赖；完整锁定见 constraints.txt）
 
 ### Linux (飞牛NAS/Debian/Ubuntu)
 ```bash
 sudo apt update && sudo apt install python3 python3-pip -y
-pip3 install -r requirements.txt
+python3 -m pip install -r requirements.txt -c constraints.txt
 ```
 
 ### 发给最终用户时还要说明什么
@@ -40,13 +40,13 @@ pip3 install -r requirements.txt
 
 ## 构建输入与发给用户的成品不是同一套文件
 - **源码运行**：同目录保留`anime_renamer.py`、`quality_upgrade.py`、`upgrade_review.py`、`file_safety.py`，另有兼容Python与requests。只调用主脚本；内部模块不用单独启动。文件角色/最小依赖见README与CLI_USAGE。
-- **构建环境**：在上述源码基础上安装PyInstaller；当前requirements.txt固定requests==2.34.2与PyInstaller==6.22.3，工作流实际执行`pip install -r requirements.txt`。测试、沙盒、CI配置和local_backups不是使用者运行EXE所需文件。
+- **构建环境**：在上述源码基础上安装PyInstaller；当前`requirements.txt`固定`requests==2.34.2`与`pyinstaller==6.22.3`，`constraints.txt`进一步锁定全部传递依赖版本，工作流实际执行`python -m pip install -r requirements.txt -c constraints.txt`。`tests/`、`testdata/`、CI配置与local_backups只用于开发/验证，不是使用者运行EXE所需文件，也不会进入EXE或Release ZIP。
 - **单文件WindowsEXE成品**：只需所构建EXE即可载入Python运行时、requests及三个内部模块；不要求终端用户再安装Python/PyInstaller或附带四个源码文件。建议另附LICENSE和操作说明，但不把开发环境、整个仓库或本地备份分发出去。
 - 建议在构建命令/工作流中显式写出`--hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety`，便于核对；这不是必要条件。真正的必要条件是打包目录中四个源码文件都在：开发环境实测，四个脚本都在时，即使不写这些`--hidden-import`，EXE仍包含`file_safety`、`quality_upgrade`、`upgrade_review`；只有仓库或打包目录里缺少对应的`.py`时，EXE才会缺模块。入口是`anime_renamer.py`。缺`file_safety`时主帮助也会失败，报`No module named 'file_safety'`；缺其他内部模块时可能主帮助仍可显示，却在upgrade导入或清单导出时失败。因此发布前要实际隔离预览/沙盒，而不只验`--help`或构建返回码。
-- **GitHub 仓库只提交源码/文档/配置与工作流，不提交 `dist/` 或预编译 EXE**。`.github/workflows/build-exe.yml` 只在推送`v`开头的标签，或在Actions页面手动触发时运行；当前工作流使用 Python 3.13.12 与固定依赖，在 PyInstaller 命令中显式写出 `--hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety`，并在打包后执行 EXE 冒烟（主帮助/upgrade 帮助/非 TTY 无参数/一次性合成 upgrade 默认预览与来源哈希不变检查，不执行媒体修改）。它只打包该提交里已有的文件，因此发布提交必须包含四个`.py`；随后生成 `动漫批量重命名工具_Windows_x64.zip`，上传 Actions Artifact，并在标签触发时附加到 GitHub Release。三个内部模块的用途见README「仓库内容」。
+- **GitHub 仓库提交源码/文档/配置/测试与工作流，不提交 `dist/` 或预编译 EXE**。`tests/`、`testdata/`、`constraints.txt` 等只用于源码测试与 CI，不会被 PyInstaller 打包进 EXE，也不会进入 Release ZIP。`.github/workflows/build-exe.yml` 只在推送`v`开头的标签，或在Actions页面手动触发时运行；当前工作流使用 Python `3.13.12` 与锁定依赖（`requirements.txt` + `constraints.txt`），全部 Actions 固定到完整 commit SHA，顶层权限只读、仅构建发布 job 拥有 `contents: write`；在 PyInstaller 命令中显式写出 `--hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety`，并在打包后执行 EXE 冒烟（主帮助/upgrade 帮助/非 TTY 无参数/一次性合成 upgrade 默认预览与来源哈希不变检查，不执行媒体修改）。它只打包该提交里已有的文件，因此发布提交必须包含四个`.py`；随后生成 `动漫批量重命名工具_Windows_x64.zip`，上传 Actions Artifact，并在标签触发时附加到 GitHub Release。`.github/workflows/test.yml` 在 `push` 到 `main`、Pull Request 或手动触发时以 Windows / Ubuntu 矩阵运行 `tests/` 源码单元测试，权限只读、不构建或发布 EXE。三个内部模块的用途见README「仓库内容」。
 - `ffprobe`不在单文件EXE内：部署画质比较时另装/另放可信的ffprobe，并用既有`--ffprobe`传绝对路径或在PATH可查找。缺少它时已有集不自动替换，但缺集仍可规划；不能视为已经验证片源。
 - 文件名取决于`--name`：本指南手工例为`anime_renamer.exe`，现有Windows工作流名为`动漫批量重命名工具.exe`，调用时用实际文件名。输出/归档放持久可写路径，不放冻结解包目录，也不要放进源码仓库；不要把API密钥写入发布包。
-- 2026-12-17 Windows 发布验收已在 Windows 上完成；Linux F4 已在 Linux 源码模式接入并通过真实 Linux 合成测试（本地 xfs/tmpfs 与 SMB/CIFS；NFS 仅预览、执行/改名拒绝），记录见下文「Linux F4 适配与验证记录（2026-12-17）」；v3.13.0 进一步固定构建依赖（`requests==2.34.2`、`pyinstaller==6.22.3`）、工作流 Python `3.13.12` 并增加构建后 EXE 冒烟，见「v3.13.0 构建硬化与本地验证记录（2026-12-18）」。本地隔离构建的 EXE 仅作构建/验收证据，**不随仓库提交**；GitHub Actions 发布时按上述工作流重新构建 ZIP，实际产物哈希以 Actions/Release 为准。下方 Linux 打包步骤仅是参考，未构建/验收 Linux 冻结二进制；Windows EXE 不能在 Linux 直接运行。
+- 2026-12-17 Windows 发布验收已在 Windows 上完成；Linux F4 已在 Linux 源码模式接入并通过真实 Linux 合成测试（本地 xfs/tmpfs 与 SMB/CIFS；NFS 仅预览、执行/改名拒绝），记录见下文「Linux F4 适配与验证记录（2026-12-17）」；v3.13.0 进一步固定直接构建依赖（`requests==2.34.2`、`pyinstaller==6.22.3`）、工作流 Python `3.13.12` 并增加构建后 EXE 冒烟，见「v3.13.0 构建硬化与本地验证记录（2026-12-18）」；v3.13.1 新增跨平台测试工作流与仓库内回归测试、`constraints.txt` 传递依赖锁定、Actions commit SHA 固定与最小权限，见「v3.13.1 自动化测试门禁与发布工程加固记录（2026-12-18）」。本地隔离构建的 EXE 仅作构建/验收证据，**不随仓库提交**；GitHub Actions 发布时按上述工作流重新构建 ZIP，实际产物哈希以 Actions/Release 为准。下方 Linux 打包步骤仅是参考，未构建/验收 Linux 冻结二进制；Windows EXE 不能在 Linux 直接运行。
 
 ## Windows 打包步骤
 
@@ -89,10 +89,10 @@ dist\anime_renamer.exe
 .\dist\anime_renamer.exe
 
 # 命令行模式
-.\dist\anime_renamer.exe --path "Y:\backups\downloads" --test
+.\dist\anime_renamer.exe --path "Y:\Downloads" --test
 
 # 片源比对升级预览（不改视频）
-.\dist\anime_renamer.exe upgrade --from "Y:\backups\downloads" --to "Z:\backups\downloads\anime"
+.\dist\anime_renamer.exe upgrade --from "Y:\Downloads" --to "Z:\Anime"
 # 预览会输出匹配进度，且不会对视频做整文件哈希；真正复制校验需加 --execute
 ```
 
@@ -116,7 +116,7 @@ dist/anime_renamer
 ./dist/anime_renamer
 
 # 命令行模式
-./dist/anime_renamer --path "/mnt/backups/downloads" --test
+./dist/anime_renamer --path "/mnt/downloads" --test
 ```
 
 ---
@@ -140,13 +140,13 @@ dist/anime_renamer
 
 ```powershell
 # 预览模式
-.\anime_renamer.exe --path "Y:\backups\downloads" --test
+.\anime_renamer.exe --path "Y:\Downloads" --test
 
 # 确认预览无误后实际执行（Key 建议用环境变量 TMDB_API_KEY）
-.\anime_renamer.exe --path "Y:\backups\downloads" --source tmdb --execute --yes
+.\anime_renamer.exe --path "Y:\Downloads" --source tmdb --execute --yes
 
 # 使用代理
-.\anime_renamer.exe --path "Y:\backups\downloads" --test --proxy "http://127.0.0.1:7890"
+.\anime_renamer.exe --path "Y:\Downloads" --test --proxy "http://127.0.0.1:7890"
 ```
 
 ---
@@ -172,15 +172,23 @@ A: PyInstaller 会自动打包依赖。如果报错，确保打包前 `pip insta
 - 冻结程序可能解包到临时目录；不要把输入、输出或回滚归档放入 `_MEIPASS`，不要假定启动工作目录等于EXE目录。现有路径参数显式传递，不改变默认预览/安全确认。
 - 安全命令见CLI_USAGE.md的源码/EXE对应示例；真实媒体执行/回滚必须另行审核授权。沙盒执行回滚只作用于临时构造的视频与字幕。
 
+### v3.13.1 自动化测试门禁与发布工程加固记录（2026-12-18）
+- 测试入仓与跨平台工作流：仓库新增 `tests/`（31 个测试文件，共 698 项，含 13 项 Linux F4 测试；非对应平台按条件跳过）及 `testdata/traditional_mapping_pre_tc.txt`（仅历史繁简映射对照测试所需）；测试只使用临时目录与合成夹具，不访问真实媒体、真实凭据或内网环境，也不进入 EXE 或 Release ZIP。`.gitignore` 同步不再忽略 `tests/` 与 `testdata/`。新增 `.github/workflows/test.yml`：`push` 到 `main`、`pull_request`、`workflow_dispatch` 触发，`windows-latest` / `ubuntu-latest` 矩阵，Python `3.13.12`，运行 `python -X utf8 -B -m unittest discover -s tests -v`；权限仅 `contents: read`，不构建或发布 EXE。
+- 依赖与 Actions 锁定：新增 `constraints.txt` 锁定全部 12 个直接/传递依赖（`requests==2.34.2`、`pyinstaller==6.22.3` 及 10 个传递依赖，与 Python 3.13.12 验证构建环境一致）；两个工作流统一执行 `python -m pip install -r requirements.txt -c constraints.txt` 并将 pip 固定 `25.3`；Actions 全部固定到完整 commit SHA（`actions/checkout` v4.4.0、`actions/setup-python` v5.6.0、`actions/upload-artifact` v4.6.2、`softprops/action-gh-release` v2.6.2）。打包工作流顶层权限收窄为 `contents: read`，仅构建发布 job 需要 `contents: write`；`v*` 标签/手动触发、构建后 EXE 冒烟、ZIP/Artifact/Release 流程保持。
+- 本地候选构建（仅验证证据，不提交仓库）：按工作流参数在隔离目录构建成功（Python 3.13.12、PyInstaller 6.22.3）；产物 `动漫批量重命名工具.exe`，11,500,613 字节，SHA256 `6EFF79BDCB90A30CE77E51793FB8DEFEB29F6AB8B6A60FB002410960E3D2D98C`；构建清单确认 `quality_upgrade`、`upgrade_review`、`file_safety` 均已打入。
+- 本地候选冒烟：`--help`、`upgrade --help`、非 TTY 无参数均退出 0、stderr 0（可见 `v3.13.1` 与 `--qb-url`）；一次性合成 `upgrade --archive` 默认预览 `新增 1`/`待确认 0`、来源哈希不变、目标无写入、无 Traceback，未执行媒体修改。
+- 全量源码合成测试：Windows `Ran 698 tests in 45.227s` / `OK (skipped=18)`；Linux xfs `/tmp` `Ran 698 tests in 17.599s` / `OK (skipped=18)`；Linux tmpfs `/dev/shm` `Ran 698 tests in 17.023s` / `OK (skipped=18)`；本地全新虚拟环境按 `requirements.txt` + `constraints.txt` 安装并升级 pip 25.3 后，`pip freeze` 与锁定 12 项完全一致（仅依赖顶层与传递版本，无额外包）。
+- 隐私与兼容：文档/注释中的历史示例路径统一改为通用占位路径（如 `Y:\Downloads`、`Z:\Anime`）；`file_safety.py`、`upgrade_review.py` 与 `v3.13.0` 逐字节一致，`quality_upgrade.py` 仅模块文档字符串的示例路径脱敏、可执行代码未改。以上为推送前本地验证；实际 Actions 测试与 Release 产物以 GitHub Actions 运行结果为准；未执行真实媒体写入、未构建 Linux 冻结二进制。
+
 ### v3.13.0 构建硬化与本地验证记录（2026-12-18）
-- 构建依赖固定：`requirements.txt` 固定 `requests==2.34.2` 与 `pyinstaller==6.22.3`；GitHub Actions 工作流固定 Python `3.13.12` 与固定依赖，保留显式三个 `--hidden-import`，并在 PyInstaller 打包后增加「构建后 EXE 冒烟检查」步骤（主 `--help` 版本检查、`upgrade --help` 的 `--qb-url` 检查、非 TTY 无参数安全退出、一次性合成 `upgrade --archive` 默认预览校验退出码/无 Traceback/来源哈希不变/目标无写入；不执行媒体修改）。仍只在 `v*` 标签或手动触发时构建 ZIP 上传 Actions Artifact/Release，仓库不提交 EXE/测试/构建产物。
+- 构建依赖固定：`requirements.txt` 固定 `requests==2.34.2` 与 `pyinstaller==6.22.3`；GitHub Actions 工作流固定 Python `3.13.12` 与固定依赖，保留显式三个 `--hidden-import`，并在 PyInstaller 打包后增加「构建后 EXE 冒烟检查」步骤（主 `--help` 版本检查、`upgrade --help` 的 `--qb-url` 检查、非 TTY 无参数安全退出、一次性合成 `upgrade --archive` 默认预览校验退出码/无 Traceback/来源哈希不变/目标无写入；不执行媒体修改）。该版本发布时仍只在 `v*` 标签或手动触发时构建 ZIP 上传 Actions Artifact/Release，仓库不提交 EXE/测试/构建产物（`v3.13.1` 起回归测试纳入仓库用于 CI，仍不进入 EXE/Release ZIP）。
 - 本地候选构建（仅验证证据，不提交仓库）：按工作流参数在隔离目录构建成功（Python 3.13.12、PyInstaller 6.22.3）；产物 `动漫批量重命名工具.exe`，11,500,787 字节，SHA256 `34416732FF9F879186EBC51D6ECCF05CB4027468A8F567576B830BB628250989`；构建清单确认 `quality_upgrade`、`upgrade_review`、`file_safety` 均已打入。
 - 本地候选冒烟：`--help`、`upgrade --help`、非 TTY 无参数均退出 0、stderr 0（可见 `v3.13.0` 与 `--qb-url`）；一次性合成 `upgrade` 默认预览 `新增 1`/`待确认 0`、来源哈希不变、未执行复制/媒体修改。
 - 全量源码合成测试：Windows `Ran 698 tests in 42.274s` / `OK (skipped=18)`；Linux xfs `/tmp` `Ran 698 tests in 17.134s` / `OK (skipped=18)`；Linux tmpfs `/dev/shm` `Ran 698 tests in 13.992s` / `OK (skipped=18)`（含新增 Linux F4 测试 13 项；非 Linux 平台按平台跳过；原有 685 项 Windows 测试通过）。
 - 边界：以上为发布前本地验证；Release 产物以 GitHub Actions 实际构建与本页记录的下载验证为准；Linux 仍只验证源码模式，未构建/发布 Linux 冻结二进制；真实媒体执行仍建议先预览、审核清单并备份。
 
 ### 当前 Windows 发布版的构建与基础运行检查（2026-12-17）
-> 以下为 `v3.12.11` Windows 发布版的历史构建记录；`v3.13.0` 本地候选与构建硬化见上节。
+> 以下为 `v3.12.11` Windows 发布版的历史构建记录；`v3.13.0`/`v3.13.1` 本地候选与构建硬化见上文对应小节。
 - 用四个脚本按工作流参数 `-F -c --clean --name "动漫批量重命名工具" --hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety` 在隔离目录构建成功（Python 3.13.12、PyInstaller 6.22.3）；构建清单确认 `quality_upgrade`、`upgrade_review`、`file_safety` 都已打入 EXE。
 - 产物：`动漫批量重命名工具.exe`，11,485,063 字节，SHA256 `369EF0A8BE7494B6A857C8B87ECFD691D4FCE3B0E61CCF65D0878B1575D61F61`（对应含 2026-12-17 元数据响应缓存、预检计划实体相对路径修复、upgrade qB 未下载完选项，以及 F4 等既有规则的当前四脚本）。
 - 在 Windows 上经子进程重定向流检查：`--help` 退出码 0（可见中文标题、v3.12.11 与主参数）、`upgrade --help` 退出码 0（可见 `--qb-url`/`--qb-save-path` 等新增选项）、无参数且输入输出非 TTY 退出码 0 并打印安全停止提示；源码与 EXE 各用一次性合成目录（含视频、`.chs.ass`、`.zip`、`.fonts.7z`）以不可用本地代理做离线默认预览，退出码 0，媒体哈希不变，计划/日志包含 `S01E01.mkv`、`S01E01.chs.ass`、`S01E01.zip`、`S01E01.fonts.7z`，预检计划实体路径均位于处理根内，只在合成处理根内生成日志/清单/计划文件（未加 `--execute`，未触碰真实媒体）。
@@ -188,8 +196,8 @@ A: PyInstaller 会自动打包依赖。如果报错，确保打包前 `pip insta
 - 以上为基础构建/启动与只读合成预览检查；完整 Windows 发布验收见下一节。Linux F4 已接入并通过 Linux 源码合成测试（见「Linux F4 适配与验证记录（2026-12-17）」），未覆盖边界见该节与文末说明。
 
 ### Windows 发布验收记录（2026-12-17）
-> 以下为 `v3.12.11` Windows 发布版的历史验收记录；`v3.13.0` 的 Linux F4 与构建硬化验证见「Linux F4 适配与验证记录（2026-12-17）」及「v3.13.0 构建硬化与本地验证记录（2026-12-18）」。
-- 全量源码合成测试：`Ran 685 tests` / `OK (skipped=5)`（含元数据缓存、计划相对路径、upgrade qB 排除及既有规则；测试不随源码包提供）。
+> 以下为 `v3.12.11` Windows 发布版的历史验收记录；`v3.13.0` 的 Linux F4 与构建硬化验证见「Linux F4 适配与验证记录（2026-12-17）」及「v3.13.0 构建硬化与本地验证记录（2026-12-18）」；`v3.13.1` 见「v3.13.1 自动化测试门禁与发布工程加固记录（2026-12-18）」。
+- 全量源码合成测试：`Ran 685 tests` / `OK (skipped=5)`（含元数据缓存、计划相对路径、upgrade qB 排除及既有规则；该版本发布时测试未入库，`v3.13.1` 起回归测试纳入仓库用于 CI，仍不进入 EXE/Release ZIP）。
 - 当前发布 EXE（`动漫批量重命名工具.exe`，11,485,063 字节，SHA256 `369EF0A8BE7494B6A857C8B87ECFD691D4FCE3B0E61CCF65D0878B1575D61F61`）：主 `--help`、`upgrade --help`、无参数非 TTY 安全退出退出码 0；真实 `cmd.exe` 与 Windows PowerShell 宿主下主帮助/upgrade 帮助（GBK 解码可见 `v3.12.11` 与 `--qb-url`）及非 TTY 无参数检查 6 项退出码 0、stderr 0。
 - 真实 Windows ConPTY 伪控制台（isatty=True，脚本驱动）：无参数主菜单取消、菜单 `1` 传统重命名预览（跳过 Key、Bangumi + 不可用本地代理离线；生成计划/日志，媒体哈希不变、无 Traceback）、菜单 `2` upgrade 菜单留空取消，均退出码 0。
 - 传统 EXE 执行/回滚（一次性合成夹具；确认提示出现后提交 `y`，**未使用 `--yes`**；本地 NTFS、`Y:` NFS 挂载合成目录、`Z:` SMB 挂载合成目录各 7 个文件）：执行后 7/7 媒体重命名为规范集名且字节内容哈希保持；回滚预览、回滚执行、再次回滚预览均退出码 0、stderr 0、无 Traceback；回滚预览 7 成功/0 跳过/0 出错，回滚执行 7 成功/0 跳过/0 出错，再次回滚预览 0 成功/7 跳过/0 出错；回滚后原 7 文件路径与内容哈希全部恢复、无残留媒体（根内仅保留日志/清单/回滚日志）。WAL 7 条 rename result 全部 ok、0 失败（不含设计上 `ok=False` 的 intent 记录）；源/目标原生身份后端本地与 Z 为 `file_id_128`、Y 为 `bhfi64`；重命名方法本地 `FileRenameInfoEx`、Y/Z 为 `FileRenameInfo`；`rollback_ops` 16 条记录全部成功。

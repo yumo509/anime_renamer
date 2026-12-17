@@ -4,6 +4,13 @@
 
 ---
 
+### [3.13.1] - 2026-12-18
+
+#### 自动化测试门禁与发布工程加固
+- 仓库新增回归测试：将整理脱敏后的合成回归测试纳入 `tests/`（31 个测试文件，共 698 项，含 13 项 Linux F4 测试；非对应平台按条件跳过）及 `testdata/traditional_mapping_pre_tc.txt`（仅历史繁简映射对照测试所需）；测试只使用临时目录与合成夹具，不访问真实媒体、真实凭据或内网环境，也不进入 EXE 或 Release ZIP；`.gitignore` 同步不再忽略 `tests/` 与 `testdata/`。新增 `.github/workflows/test.yml`：`push` 到 `main`、`pull_request`、`workflow_dispatch` 触发，`windows-latest` / `ubuntu-latest` 矩阵，Python `3.13.12`，固定依赖安装后运行 `python -X utf8 -B -m unittest discover -s tests -v`；测试工作流权限只读、不构建/发布 EXE。
+- 传递依赖与 Actions 锁定：新增 `constraints.txt` 固定 requests 与 PyInstaller 的完整传递依赖版本（与 Python 3.13.12 验证构建环境一致）；测试与打包工作流统一使用 `python -m pip install -r requirements.txt -c constraints.txt` 并将 pip 固定 `25.3`；GitHub Actions 全部固定到完整 commit SHA（`actions/checkout` v4.4.0、`actions/setup-python` v5.6.0、`actions/upload-artifact` v4.6.2、`softprops/action-gh-release` v2.6.2）。打包工作流顶层权限收窄为 `contents: read`，仅构建发布 job 需要 `contents: write`；原有 `v*` 标签/手动触发、构建后 EXE 冒烟、ZIP/Artifact/Release 流程保留，冒烟版本断言更新为 `v3.13.1`。
+- 兼容、隐私与边界：本版不改变运行逻辑与文件安全实现：`file_safety.py`、`upgrade_review.py` 与 `v3.13.0` 逐字节一致；`quality_upgrade.py` 仅模块文档字符串中的示例路径脱敏，可执行代码未改。文档与注释中的历史内部路径示例同步改为通用占位路径（`Y:\Downloads`、`Z:\Anime` 等），版本号同步至 `v3.13.1`；Linux 支持范围、NFS 失败关闭与残余边界同 `v3.13.0`。
+
 ### [3.13.0] - 2026-12-18
 
 #### Linux F4：fd 绑定改名、复制发布、回滚与 rmdir
@@ -365,7 +372,7 @@
 
 #### 🔧 说明
 - 新逻辑放在 `quality_upgrade.py`，由 `anime_renamer.py` 作为入口调用；升级操作与重命名共用 JSONL + `--rollback` 路径
-- 典型路径（需你确认后再对真实库执行）：`--from Y:\backups\downloads --to Z:\backups\downloads\anime`，默认归档在 `Z:\backups\downloads\anime_replaced\<时间戳>\`
+- 典型路径（需你确认后再对真实库执行）：`--from Y:\Downloads --to Z:\Anime`，默认归档在 `Z:\Anime_replaced\<时间戳>\`
 
 ### [3.11.4] - 2026-11-17
 #### 🐛 修复

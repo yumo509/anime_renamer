@@ -129,27 +129,27 @@ Windows单文件EXE从相同主入口构建，内部模块/requests已捆绑，�
 
 ```powershell
 # 默认就是预览，不会改文件
-python anime_renamer.py --path "Y:\backups\downloads"
+python anime_renamer.py --path "Y:\Downloads"
 
 # --test 仍然可用（与默认预览相同）
-python anime_renamer.py --path "Y:\backups\downloads" --test
+python anime_renamer.py --path "Y:\Downloads" --test
 
 # 位置参数兼容（旧用法）
-python anime_renamer.py "Y:\backups\downloads"
+python anime_renamer.py "Y:\Downloads"
 
 # 确认预览无误后，实际执行（会再确认一次）
-python anime_renamer.py --path "Y:\backups\downloads" --execute
+python anime_renamer.py --path "Y:\Downloads" --execute
 
 # 自动化执行（跳过确认）
-python anime_renamer.py --path "Y:\backups\downloads" --execute --yes
+python anime_renamer.py --path "Y:\Downloads" --execute --yes
 
 # 使用 TMDB（Key 建议放环境变量，不要写进脚本）
 # PowerShell: $env:TMDB_API_KEY = "你的密钥"
-python anime_renamer.py --path "Y:\backups\downloads" --source tmdb
+python anime_renamer.py --path "Y:\Downloads" --source tmdb
 
 # 回滚预览，再执行回滚
-python anime_renamer.py --rollback "Y:\backups\downloads\rename_ops_20261116_221500.jsonl"
-python anime_renamer.py --rollback "Y:\backups\downloads\rename_ops_20261116_221500.jsonl" --execute
+python anime_renamer.py --rollback "Y:\Downloads\rename_ops_20261116_221500.jsonl"
+python anime_renamer.py --rollback "Y:\Downloads\rename_ops_20261116_221500.jsonl" --execute
 
 # Linux / NAS 环境
 python3 anime_renamer.py --path "/mnt/nas/downloads"
@@ -166,9 +166,9 @@ python anime_renamer.py --path "Y:\anime" --proxy "http://127.0.0.1:7890"
 
 | 参数 | 必填 | 作用 | 示例 |
 |------|------|------|------|
-| `--from` | ✅ | 新下载 / 来源目录 | `--from "Y:\backups\downloads"` |
-| `--to` | ✅ | 已归档的目标库目录 | `--to "Z:\backups\downloads\anime"` |
-| `--archive` | ❌ | 旧片源归档根目录。默认在目标库同级的 `<库名>_replaced/<时间戳>/`。归档目录应放在源码仓库外面 | `--archive "Z:\backups\downloads\anime_replaced\manual"` |
+| `--from` | ✅ | 新下载 / 来源目录 | `--from "Y:\Downloads"` |
+| `--to` | ✅ | 已归档的目标库目录 | `--to "Z:\Anime"` |
+| `--archive` | ❌ | 旧片源归档根目录。默认在目标库同级的 `<库名>_replaced/<时间戳>/`。归档目录应放在源码仓库外面 | `--archive "Z:\Anime_replaced\manual"` |
 | `--ffprobe` | ❌ | ffprobe 可执行文件路径（默认自动查找） | `--ffprobe "D:\app\ffprobe.EXE"` |
 | `--dest-layout` | ❌ | 仅影响目标库还没有的新系列：默认`follow`（新系列为标准Season NN）、`season`（同为标准Season NN）或`flat`（扁平）。已有系列始终跟随其现有布局 | `--dest-layout flat` |
 | `--qb-url` | ❌ | 可选：qBittorrent Web 地址（也可用环境变量 `QB_URL`）；启用来源未下载完检查，不提供则完全跳过 | `--qb-url "http://主机:端口"` |
@@ -192,20 +192,20 @@ python anime_renamer.py --path "Y:\anime" --proxy "http://127.0.0.1:7890"
 
 ```powershell
 # 预览（默认）
-python anime_renamer.py upgrade --from "Y:\backups\downloads" --to "Z:\backups\downloads\anime"
+python anime_renamer.py upgrade --from "Y:\Downloads" --to "Z:\Anime"
 
 # 预览并排除 qB 未下载完的来源（地址/路径为示例；密码建议用环境变量 QB_PASSWORD）
 python anime_renamer.py upgrade --from "Y:\downloads" --to "Z:\anime" --qb-url "http://主机:端口" --qb-save-path "/downloads" --qb-local-root "Y:\downloads"
 
 # 实际执行（会再确认一次）
-python anime_renamer.py upgrade --from "Y:\backups\downloads" --to "Z:\backups\downloads\anime" --execute
+python anime_renamer.py upgrade --from "Y:\Downloads" --to "Z:\Anime" --execute
 
 # 自动化执行，并指定归档目录
-python anime_renamer.py upgrade --from "Y:\backups\downloads" --to "Z:\backups\downloads\anime" --archive "Z:\backups\downloads\anime_replaced\manual" --execute --yes
+python anime_renamer.py upgrade --from "Y:\Downloads" --to "Z:\Anime" --archive "Z:\Anime_replaced\manual" --execute --yes
 
 # 回滚预览 / 执行回滚
-python anime_renamer.py --rollback "Z:\backups\downloads\anime_replaced\20261118_221500\upgrade_ops_20261118_221500.jsonl"
-python anime_renamer.py --rollback "Z:\backups\downloads\anime_replaced\20261118_221500\upgrade_ops_20261118_221500.jsonl" --execute
+python anime_renamer.py --rollback "Z:\Anime_replaced\20261118_221500\upgrade_ops_20261118_221500.jsonl"
+python anime_renamer.py --rollback "Z:\Anime_replaced\20261118_221500\upgrade_ops_20261118_221500.jsonl" --execute
 ```
 
 ---
@@ -214,16 +214,16 @@ python anime_renamer.py --rollback "Z:\backups\downloads\anime_replaced\20261118
 
 ```powershell
 # 默认预览
-.\anime_renamer.exe --path "Y:\backups\downloads"
+.\anime_renamer.exe --path "Y:\Downloads"
 
 # 实际执行
-.\anime_renamer.exe --path "Y:\backups\downloads" --execute --yes
+.\anime_renamer.exe --path "Y:\Downloads" --execute --yes
 
 # 回滚
-.\anime_renamer.exe --rollback "Y:\backups\downloads\rename_ops_20261116_221500.jsonl"
+.\anime_renamer.exe --rollback "Y:\Downloads\rename_ops_20261116_221500.jsonl"
 
 # 片源比对升级预览
-.\anime_renamer.exe upgrade --from "Y:\backups\downloads" --to "Z:\backups\downloads\anime"
+.\anime_renamer.exe upgrade --from "Y:\Downloads" --to "Z:\Anime"
 ```
 
 ---
@@ -290,7 +290,7 @@ python anime_renamer.py --help
 .\dist\anime_renamer.exe --help
 python anime_renamer.py upgrade --help
 .\dist\anime_renamer.exe upgrade --help
-.\dist\anime_renamer.exe upgrade --from "Y:\backups\downloads" --to "Z:\backups\downloads\anime" --archive "..\anime_renamer_archive\manual_preview" --ffprobe "D:\app\ffprobe.EXE"  # 路径均为示例
+.\dist\anime_renamer.exe upgrade --from "Y:\Downloads" --to "Z:\Anime" --archive "..\anime_renamer_archive\manual_preview" --ffprobe "D:\app\ffprobe.EXE"  # 路径均为示例
 ```
 上文「EXE 文件（打包后）调用」「交互模式」和本节示例中的 `anime_renamer.exe` 只是文件名示例。从 GitHub Release 下载的文件名是 `动漫批量重命名工具.exe`，调用时换成实际文件名。GitHub 仓库只提交源码与 `.github/workflows/build-exe.yml`，不包含预编译 EXE；Release/Actions Artifact 中的 EXE 由工作流在推送 `v*` 标签或手动触发时自动构建。
 不要使用不存在的 `--version` 参数；帮助标题含VERSION。新增或修改实际调用必须同时维护本文件、README与相应打包示例，注明默认预览/归档/回滚风险，源码和EXE分别验收。
@@ -374,7 +374,7 @@ Windows PowerShell 单条命令（子进程结束，不退出原交互窗口）�
 
 例：`来源库/测验作品/Season 00/测验作品 S00E01.mkv`可在upgrade预览为S00新增；`来源库/测验作品/SP/测验作品 S00E01.mkv`的SP子树不索引；`特别篇样本 S00E01.mkv`仍可能因文件名标记留审。不要为追求自动处理直接批量改名/挪目录来绕过此边界；请先人工核对身份与真实预览。
 
-当前版本为 v3.13.0（Windows + Linux）。Windows 文件安全沿用 v3.12.11 发布验收的句柄绑定实现与记录；Linux F4 已通过 Linux 本地 xfs/tmpfs 与 SMB/CIFS 合成测试，NFS 挂载仅支持预览、执行/改名拒绝。跨主机/非协作远程写入与 Linux 残余 basename/原地改写边界仍不在保证内
+当前版本为 v3.13.1（Windows + Linux）。v3.13.1 为测试与发布工程维护版：不改变运行逻辑与文件安全实现，新增 `tests/` 合成回归测试与 Windows/Ubuntu 跨平台测试工作流、固定传递依赖（`constraints.txt`）与 GitHub Actions commit SHA，并收窄打包工作流权限；历史示例路径已统一改为通用占位路径。Windows 文件安全沿用 v3.12.11 发布验收的句柄绑定实现与记录；Linux F4 已通过 Linux 本地 xfs/tmpfs 与 SMB/CIFS 合成测试，NFS 挂载仅支持预览、执行/改名拒绝。跨主机/非协作远程写入与 Linux 残余 basename/原地改写边界仍不在保证内。
 
 ## 常见字幕后缀与整组留审明细（Windows 发布版）
 

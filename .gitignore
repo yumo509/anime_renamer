@@ -8,11 +8,9 @@ test_slime/
 test_v25/
 DELIVERY_*.txt
 local_backups/
-testdata/
 rename_ops_*.jsonl
 tree_log.txt
 difficult_review_*.txt
-tests/
 .pytest_cache/
 .coverage
 htmlcov/
