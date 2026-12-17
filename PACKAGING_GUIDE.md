@@ -58,7 +58,7 @@ pip install requests pyinstaller
 ### 2. 打包命令
 
 **单文件 EXE（推荐，方便分发）：**
-主入口直接依赖 `file_safety.py`，片源升级依赖 `quality_upgrade.py`，审核导出还依赖 `upgrade_review.py`。打包时请在项目根目录执行，并建议显式写出隐藏导入，便于核对三个内部模块被收进 EXE：
+主入口直接依赖 `file_safety.py`，片源升级依赖 `quality_upgrade.py`，审核导出功能依赖 `upgrade_review.py`。打包时请在项目根目录执行，并建议显式写出隐藏导入，便于核对三个内部模块被收进 EXE：
 
 ```powershell
 pyinstaller --onefile --console --name "anime_renamer" --hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety anime_renamer.py
