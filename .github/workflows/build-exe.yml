@@ -22,7 +22,7 @@ jobs:
       - name: 设置 Python 环境
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.13'
           architecture: 'x64'
 
       - name: 安装依赖
@@ -32,7 +32,7 @@ jobs:
 
       - name: 执行 PyInstaller 打包
         run: |
-          pyinstaller -F -c --clean --name "动漫批量重命名工具" anime_renamer.py
+          pyinstaller -F -c --clean --name "动漫批量重命名工具" --hidden-import quality_upgrade --hidden-import upgrade_review --hidden-import file_safety anime_renamer.py
 
       - name: 打包产物为ZIP
         run: |

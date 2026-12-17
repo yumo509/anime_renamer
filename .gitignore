@@ -7,3 +7,52 @@ test_comicat/
 test_slime/
 test_v25/
 DELIVERY_*.txt
+local_backups/
+testdata/
+rename_ops_*.jsonl
+tree_log.txt
+difficult_review_*.txt
+tests/
+.pytest_cache/
+.coverage
+htmlcov/
+upgrade_ops_*.jsonl
+upgrade_manifest_*.json
+upgrade_plan_*.csv
+upgrade_reviews_*.csv
+upgrade_replacements_*.csv
+upgrade_add_groups_*.csv
+upgrade_review_*.md
+rename_plan_*.json
+rename_log_*.txt
+tree_log_*.txt
+rollback_ops_*.jsonl
+upgrade_compensation_*.jsonl
+file_ops_*.jsonl
+*.recovery.lock
+.anime_renamer_partial_*
+# 媒体与字幕文件：归档下来的旧片、.staging 临时副本和 rolled_back_new 中的文件
+# 都是视频或字幕；即使 --archive 指到源码目录，也不应被提交进仓库。
+# 不忽略 *.zip、*.rar、*.7z，因为发布打包可能用到压缩包。
+*.mkv
+*.mp4
+*.avi
+*.mov
+*.wmv
+*.flv
+*.webm
+*.ts
+*.m4v
+*.ass
+*.srt
+*.sup
+*.ssa
+*.sub
+*.vtt
+*.pgs
+*.smi
+*.idx
+# PyInstaller 默认在当前目录生成的构建产物
+build/
+dist/
+*.spec
