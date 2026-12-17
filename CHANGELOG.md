@@ -5,6 +5,10 @@
 ---
 
 ### [3.12.11] - 2026-11-22
+#### 文档：精简 README 结构，突出快速开始与文档导航（2026-12-17）
+- 重构 README 为更清晰的首页排版：标题/简介/徽章与当前版本说明之后依次为快速开始、使用者需要自备什么、功能特点、交互界面、片源质量比对升级、输出结构、文档导航、仓库内容、安全说明与当前边界、开源协议、作者、免责声明和相关链接。
+- 将大段实现细节、逐条匹配/字幕/多集/篇章规则及 Windows 验收过程保留在 `CLI_USAGE.md`、`PACKAGING_GUIDE.md`、`CHANGELOG.md`，README 只保留用户需要快速了解的用法、功能、安全提醒与链接；同步修正 CLI_USAGE/PACKAGING_GUIDE 对 README 章节名的引用。仅文档整理，不改变脚本、CLI、自动打包工作流或已发布产物。
+
 #### Windows 发布收口：Windows 发布验收通过（2026-12-17）
 - 发布范围：`v3.12.11` 先发布 **Windows 版源码**（四个 `.py` + 文档/配置 + `.github/workflows/build-exe.yml`；GitHub 仓库不提交预编译 EXE，推送 `v*` 标签或手动触发工作流时自动构建 Windows 单文件 EXE 并生成 ZIP 上传 Release/Actions Artifact）；Linux 源码模式仍使用路径式 `renameat2`，**Linux F4 句柄/竞态适配尚未完成**，不把 Windows 验收等同于 Linux 同等安全保证。以下历史条目中的“未发布/HOLD/待验收/阻断发布”均为当时阶段记录，不再代表本 Windows 发布版的当前状态。
 - Windows 发布验收（一次性合成夹具为主）：全量源码合成测试 `Ran 685 tests` / `OK (skipped=5)`；当前发布 EXE（`动漫批量重命名工具.exe`，11,485,063 字节，SHA256 `369EF0A8BE7494B6A857C8B87ECFD691D4FCE3B0E61CCF65D0878B1575D61F61`）主 `--help`、`upgrade --help`、无参数非 TTY 安全退出；真实 `cmd.exe` 与 Windows PowerShell 宿主下主帮助/upgrade 帮助（GBK 解码）及非 TTY 无参数检查 6 项退出 0、stderr 0；Windows ConPTY 伪控制台（isatty=True，脚本驱动）TTY 主菜单取消、传统重命名预览（跳过 Key、离线代理）与 upgrade 菜单取消均退出 0、无媒体改动。

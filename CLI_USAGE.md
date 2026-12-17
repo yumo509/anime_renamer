@@ -3,7 +3,7 @@
 ## 单一用户入口与所需文件
 只使用`anime_renamer.py`作为源码入口：无参数终端菜单选择传统重命名或片源升级，带参数运行CLI；片源升级使用`python anime_renamer.py upgrade ...`。同目录另需`quality_upgrade.py`（比较/执行）、`upgrade_review.py`（审核导出）和`file_safety.py`（共享不覆盖/WAL/回滚）。内部模块不单独运行。无参数upgrade与显式子命令共享解析/规划/执行确认，不启动另一个解释器；主帮助成功不证明完整部署。
 
-源码运行需要Python与requests；仅运行可安装 `python -m pip install "requests>=2.31.0"`。当前requirements.txt还含PyInstaller构建依赖，普通用户不必为运行安装它。缺主依赖或缺少启动即导入的`file_safety.py`会启动失败，主帮助也无法显示；缺`quality_upgrade.py`会令upgrade导入失败，缺`upgrade_review.py`可能到后续清单/导出阶段才报错。主帮助成功不是完整安装验证。最小文件表见README；三个内部模块的用途、调用关系与输出见README「三个内部模块说明」。从 GitHub 上此前的单文件版本升级时，要一起带上四个`.py`。
+源码运行需要Python与requests；仅运行可安装 `python -m pip install "requests>=2.31.0"`。当前requirements.txt还含PyInstaller构建依赖，普通用户不必为运行安装它。缺主依赖或缺少启动即导入的`file_safety.py`会启动失败，主帮助也无法显示；缺`quality_upgrade.py`会令upgrade导入失败，缺`upgrade_review.py`可能到后续清单/导出阶段才报错。主帮助成功不是完整安装验证。最小文件表见README；三个内部模块的用途、调用关系与输出见README「仓库内容」。从 GitHub 上此前的单文件版本升级时，要一起带上四个`.py`。
 
 Windows单文件EXE从相同主入口构建，内部模块/requests已捆绑，不需额外运行或携带`.py`；外部ffprobe不捆绑。未找到ffprobe时不做已有集自动替换，仍可能规划缺集；不要误读为内容已验证。实际命令见下文，构建/分发见PACKAGING_GUIDE。
 
