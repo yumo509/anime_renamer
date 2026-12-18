@@ -33,7 +33,7 @@
 
 v3.13.1 更新内容：
 #### 自动化测试门禁与发布工程加固
-- GitHub 仓库新增 tests/ 与 testdata/ 回归测试，并新增 .github/workflows/test.yml：push main、Pull Request 或手动触发时在 windows-latest 与 ubuntu-latest 上使用 Python 3.13.12 运行单元测试（测试只在临时目录使用合成夹具，不构建/发布 EXE，不触碰真实媒体）。
+- GitHub 仓库新增 tests/ 与 testdata/ 回归测试，并新增 .github/workflows/test.yml：push main、Pull Request 或手动触发时在 windows-latest 与 ubuntu-24.04 上使用 Python 3.13.12 运行单元测试（测试只在临时目录使用合成夹具，不构建/发布 EXE，不触碰真实媒体）。
 - constraints.txt 固定全部传递依赖版本；打包与测试工作流统一按 constraints.txt 安装并将 pip 固定 25.3；GitHub Actions 全部固定到完整 commit SHA；打包工作流顶层权限收窄为 contents: read，仅构建发布 job 需要 contents: write，保留 v* 标签/手动触发、构建后 EXE 冒烟、ZIP/Artifact/Release 流程。
 - 运行逻辑与文件安全实现不变（file_safety.py、upgrade_review.py 与 v3.13.0 逐字节一致；quality_upgrade.py 仅模块文档字符串示例路径脱敏，可执行代码未改），版本号同步 v3.13.1、文档与工作流冒烟版本断言更新；文档/注释示例路径统一改为通用路径。
 

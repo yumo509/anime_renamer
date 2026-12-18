@@ -160,7 +160,7 @@ D:\Anime\Downloads\
 | `tests/`、`testdata/` | 源码合成回归测试与所需的历史繁简映射对照文件；只使用临时目录与合成夹具，不访问真实媒体、真实凭据或内网环境，不进入 EXE 或 Release ZIP |
 | `.github/workflows/build-exe.yml` | GitHub Actions 自动打包工作流：`v*` 标签或手动触发时使用 Python 3.13.12 与锁定依赖构建 EXE，执行构建后冒烟检查，生成 ZIP 上传 Artifact/Release |
 | `.github/workflows/test.yml` | GitHub Actions 回归测试工作流：`push` 到 `main`、Pull Request 或手动触发时在 Windows / Ubuntu 上以 Python 3.13.12 运行 `tests/` 单元测试，权限只读，不构建或发布 EXE |
-| 其他文档/配置 | `README.md`、`CLI_USAGE.md`、`PACKAGING_GUIDE.md`、`CHANGELOG.md`、`CHANGELOG_ARCHIVE.md`、`LICENSE`、`.gitignore` |
+| 其他文档/配置 | `README.md`、`CLI_USAGE.md`、`PACKAGING_GUIDE.md`、`CHANGELOG.md`、`CHANGELOG_ARCHIVE.md`、`LICENSE`、`.gitignore`、`.gitattributes`（`* -text`，跨平台保持原始换行/字节） |
 
 > Release ZIP 只包含单个 Windows EXE；`tests/`、`testdata/`、`constraints.txt` 与测试/打包工作流配置只存在于仓库，不会被 PyInstaller 打入 EXE，也不随 Release ZIP 分发。缺少 `quality_upgrade.py` 会导致 `upgrade` 不可用；缺少 `file_safety.py` 主入口启动即失败；`upgrade_review.py` 缺失可能在清单/导出阶段报错。
 

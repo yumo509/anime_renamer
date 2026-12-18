@@ -127,7 +127,7 @@ class SubtitleInventoryTests(unittest.TestCase):
   self.assertIn('sidecar_tag_ambiguous',it.reason);self.assertNotIn('secondary enumeration',it.reason);self.assertEqual(it.source_inventory['status'],'failed');self.assertIn('secondary enumeration EIO',str(it.source_inventory['errors']))
 
  def test_31_relative_inputs_have_absolute_logical_inventory_paths(self):
-  v=self.video();relative=Path(os.path.relpath(v.parent));inv=q._group_source_inventory([relative],'stop');self.assertEqual(inv['files'][0]['path'],str(relative.absolute()/v.name));self.assertTrue(Path(inv['files'][0]['path']).is_absolute());self.assertTrue(Path(inv['files'][0]['path']).samefile(v));self.assertEqual(inv['source_roots'],[str(relative.absolute())])
+  v=self.video();old_cwd=os.getcwd();self.addCleanup(os.chdir,old_cwd);os.chdir(self.r);relative=Path(os.path.relpath(v.parent));inv=q._group_source_inventory([relative],'stop');self.assertEqual(inv['files'][0]['path'],str(relative.absolute()/v.name));self.assertTrue(Path(inv['files'][0]['path']).is_absolute());self.assertTrue(Path(inv['files'][0]['path']).samefile(v));self.assertEqual(inv['source_roots'],[str(relative.absolute())])
  def test_32_observed_stat_is_metadata_not_hash(self):
   v=self.video();inv=q._group_source_inventory([v.parent],'stop');file=inv['files'][0];self.assertEqual(file['observed_size'],v.stat().st_size);self.assertEqual(file['observed_mtime_ns'],v.stat().st_mtime_ns);self.assertNotIn('sha256',file)
 
