@@ -56,7 +56,7 @@ jobs:
           $env:PYTHONIOENCODING = 'utf-8'
           try {
             $help = & $exe --help 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0 -or $help -notmatch 'v3\.13\.1') { throw "help failed: $LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0 -or $help -notmatch 'v3\.13\.2') { throw "help failed: $LASTEXITCODE" }
             $up = & $exe upgrade --help 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $up -notmatch '--qb-url') { throw "upgrade help failed: $LASTEXITCODE" }
             $null = '' | & $exe 2>&1 | Out-String

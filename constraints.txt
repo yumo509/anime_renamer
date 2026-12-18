@@ -1,4 +1,4 @@
-# v3.13.1 完整依赖锁定（与 Python 3.13.12 验证构建环境一致）
+# v3.13.2 完整依赖锁定（与 Python 3.13.12 验证构建环境一致）
 # 安装：python -m pip install -r requirements.txt -c constraints.txt
 altgraph==0.17.5
 certifi==2026.11.20

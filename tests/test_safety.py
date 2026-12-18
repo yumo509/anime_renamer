@@ -54,7 +54,7 @@ class RecorderTests(unittest.TestCase):
         self.addCleanup(self.td.cleanup)
 
     def test_version(self):
-        self.assertEqual(VERSION, "v3.13.1")
+        self.assertEqual(VERSION, "v3.13.2")
 
     def test_dry_run_does_not_move(self):
         src = self.base / "a.mkv"

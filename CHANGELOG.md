@@ -4,6 +4,14 @@
 
 ---
 
+### [3.13.2] - 2026-12-19
+
+#### upgrade 续作/季号身份误判防护
+- 新增保守身份护栏：`quality_upgrade.py` 在 `plan_upgrade` 的同轮冲突、文件身份/新目标身份审核之后、qB 未下载完检查之前调用 `_audit_sequel_mark_identity`，把非 `needs_review` 条目（含 `add`、`replace`、`keep`、`skip_same`）在以下情况降级为 `needs_review`：①来源或目标系列目录名命中续作季号标记（如 `Ⅱ`/`II`/`贰`/`貳`/`弐`/`第N季`/`S2`/`Season N`/`2nd Season` 等且季号≥2），却被当作独立系列映射到默认第 1 季（`Season 01`/`S01`）；②来源为无续作标记的基础标题，而目标库存在构成“基础标题 + 续作后缀”的带续作标记目录（即使目标库同时存在基础目标目录；双方已知年份冲突除外）；③计划作为新系列入库的来源基础标题遇到目标库同名/基础标题续作目录。护栏只降级为待确认，不修改 `dst_series`/`dest_final`、不自动合并或重定向、不创建新系列目录；已有 `needs_review` 原因不被覆盖。
+- 审核追溯：命中条目写入 `identity_evidence`（`kind="sequel_mark_guard"`、`guard_cases`、原始续作标记、相关目标目录、`original_action`、`original_reason`），理由以“续作季号标记待确认（sequel_mark_guard）”开头；`upgrade_review.reason_code` 新增 `续作季号标记待确认` → `sequel_mark_guard`；预览待确认构成汇总新增“续作标记/季号待确认”；基础标题仅遇目标库续作目录且既有 `match_series` 已判 `distinct` 的条目保留原理由（仍为 `needs_review`）。
+- 测试与验证：新增 `tests/test_upgrade_sequel_mark_guard.py`（10 项隔离合成测试，覆盖 `贰`/`II`/`叁之章` 的 add/replace/keep/skip_same、来源带标记进基础目标、新系列带标记、基础标题与基础+续作目标共存、仅续作目标、新系列审计分支、显式第二季/普通系列不误伤及既有待确认原因不覆盖）；全量合成测试 Windows `Ran 708 tests in 44.788s` / `OK (skipped=18)`、Linux xfs `/tmp` `Ran 708 tests in 16.177s` / `OK (skipped=18)`、Linux tmpfs `/dev/shm` `Ran 708 tests in 15.061s` / `OK (skipped=18)`；只读合成 CLI 预览（无 `--execute`/`--yes`、无 qB 参数、不访问真实媒体）计数 `needs_review 4 / add 2`、夹具整树前后不变、manifest `mode=preview`；护栏在正常 `add`/显式匹配第二季与普通系列上不误伤。
+- 兼容与边界：本版仅增加 `upgrade` 名称门禁，不查询 TMDB、不做内容鉴定、不自动归一化或合并旧目录；`file_safety.py` 文件安全后端、布局/字幕/附件/qB/质量评分与 `v3.13.1` 相同；版本号与工作流冒烟断言同步 `v3.13.2`；未修改 `v3.13.1`/`v3.13.0`/`v3.12.11` 已发布标签/Release；真实媒体执行仍需预览、审核与备份，未以本版验证宣称可跳过人工审核。
+
 ### [3.13.1] - 2026-12-18
 
 #### 自动化测试门禁与发布工程加固

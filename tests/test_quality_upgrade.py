@@ -1167,7 +1167,7 @@ class FfmpegIntegrationTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(VERSION, "v3.13.1")
+        self.assertEqual(VERSION, "v3.13.2")
 
 
 if __name__ == "__main__":

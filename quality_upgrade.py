@@ -44,6 +44,7 @@ from anime_renamer import (
     extract_season_and_episode,
     extract_season_from_folder,
     season_marker_evidence,
+    sequel_season_marks,
     _extract_season_and_episode_legacy,
     _extract_season_from_folder_legacy,
     extract_year_from_folder_name,
@@ -915,6 +916,172 @@ def _audit_new_target_identities(items):
                 + "、".join(targets) + f"；原计划: {original}")
 
 
+def _sequel_mark_numbers_for_guard(name: str) -> List[int]:
+    """提取目录名中 ≥2 的续作季号标记（仅用于身份护栏，不是匹配放宽）。"""
+    nums: List[int] = []
+    for _mark, num in sequel_season_marks(name or ""):
+        try:
+            value = int(num)
+        except (TypeError, ValueError):
+            continue
+        if value >= 2 and value not in nums:
+            nums.append(value)
+    return nums
+
+
+def _sequel_mark_evidence_list(name: str) -> List[List[object]]:
+    out: List[List[object]] = []
+    seen = set()
+    for mark, num in sequel_season_marks(name or ""):
+        try:
+            value = int(num)
+        except (TypeError, ValueError):
+            continue
+        if value < 2:
+            continue
+        key = (str(mark), value)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append([str(mark), value])
+    return out
+
+
+def _related_sequel_target_dirs(src_name: str, dst_names: Sequence[str]) -> List[str]:
+    """来源为无续作标记的基础标题时，找目标库“基础标题 + 续作后缀”的目录。"""
+    if _sequel_mark_numbers_for_guard(src_name):
+        return []
+    src_title, src_year = series_title_and_year(src_name)
+    related: List[str] = []
+    for dst_name in dst_names:
+        if not _sequel_mark_numbers_for_guard(dst_name):
+            continue
+        dst_title, dst_year = series_title_and_year(dst_name)
+        if src_year and dst_year and src_year != dst_year:
+            continue
+        # 只认目标侧多出续作/篇章/季号后缀的关系，不取消其他 distinct 阻挡，
+        # 不把不相关系列或来源侧更长标题算进来。
+        if title_extension_kind(src_title, dst_title) in {
+            "dest_cour", "dest_named_part", "dest_spinoff", "dest_sequel", "dest_other"
+        }:
+            related.append(dst_name)
+    return sorted(set(related))
+
+
+def _guard_original_plan_text(original_action: str, original_reason: str) -> str:
+    return f"原计划: {original_action}" + (f"；{original_reason}" if original_reason else "")
+
+
+def _audit_sequel_mark_identity(items: List[UpgradeItem], src_root, dst_root) -> None:
+    """续作/季号身份窄护栏：只降级为 needs_review，不改目标、不重定向、不自动合并。
+
+    覆盖三类风险：
+    1) 来源或目标系列目录名含续作季号标记，却被当作独立系列映射到默认第 1 季
+       （Season 01/S01）；
+    2) 来源为无续作标记的基础标题，目标库已有同类带续作标记的目录（即使目标库
+       同时存在基础标题目录，也不能静默自动写入/合并）；
+    3) 计划创建新系列时，目标库已有基础标题对应的带续作标记目录（按新系列分支标注）。
+    已存在的 needs_review 条目保持原原因，不被覆盖；不修改匹配字段或目标路径。
+    """
+    dst_names = [p.name for p in list_series_dirs(Path(dst_root))]
+    groups = defaultdict(list)
+    for item in items:
+        if item.action == "needs_review":
+            continue
+        key = (
+            str(Path(item.src_series)).casefold() if item.src_series is not None else "",
+            str(Path(item.dst_series)).casefold() if item.dst_series is not None else "",
+        )
+        groups[key].append(item)
+
+    standalone_groups = set()
+    for key, group in groups.items():
+        first = group[0]
+        src_name = Path(first.src_series).name if first.src_series is not None else ""
+        dst_name = Path(first.dst_series).name if first.dst_series is not None else ""
+        if not (_sequel_mark_numbers_for_guard(src_name) or _sequel_mark_numbers_for_guard(dst_name)):
+            continue
+        mapped_seasons = {
+            int(it.episode.season) for it in group
+            if it.episode is not None and it.episode.season is not None
+        }
+        if 1 in mapped_seasons:
+            standalone_groups.add(key)
+
+    related_cache: Dict[str, List[str]] = {}
+
+    def related_for(src_name: str) -> List[str]:
+        if src_name not in related_cache:
+            related_cache[src_name] = _related_sequel_target_dirs(src_name, dst_names)
+        return related_cache[src_name]
+
+    for item in items:
+        if item.action == "needs_review":
+            continue
+        key = (
+            str(Path(item.src_series)).casefold() if item.src_series is not None else "",
+            str(Path(item.dst_series)).casefold() if item.dst_series is not None else "",
+        )
+        src_name = Path(item.src_series).name if item.src_series is not None else ""
+        dst_name = Path(item.dst_series).name if item.dst_series is not None else ""
+        related_targets = related_for(src_name) if src_name else []
+        original_action, original_reason = item.action, item.reason
+        original_text = _guard_original_plan_text(original_action, original_reason)
+
+        if key in standalone_groups:
+            mapped_seasons = sorted({
+                int(it.episode.season) for it in groups.get(key, [item])
+                if it.episode is not None and it.episode.season is not None
+            })
+            marks_text = "、".join(
+                f"{name}（标记={sorted(set(_sequel_mark_numbers_for_guard(name)))}）"
+                for name in (src_name, dst_name) if name and _sequel_mark_numbers_for_guard(name)
+            )
+            guard_case = "standalone_sequel_mark_season1"
+            reason = (
+                "续作季号标记待确认（sequel_mark_guard）：系列目录名含续作季号标记，"
+                "但被当作独立系列映射到默认第 1 季（S01/Season 01），不自动新增/替换、不自动合并或重定向: "
+                f"{marks_text}；映射季号={mapped_seasons}；{original_text}"
+            )
+        elif related_targets:
+            new_plan = bool("目标库尚无此系列" in (original_reason or ""))
+            guard_case = "new_series_vs_sequel_target" if new_plan else "base_title_vs_sequel_target"
+            if new_plan:
+                reason = (
+                    "续作季号标记待确认（sequel_mark_guard）：计划作为新系列入库的来源基础标题，"
+                    "遇到目标库中带续作标记的同名/基础标题目录，不自动创建独立系列、不自动合并或重定向: "
+                    f"来源={src_name}；目标库续作目录={'、'.join(related_targets)}；{original_text}"
+                )
+            else:
+                reason = (
+                    "续作季号标记待确认（sequel_mark_guard）：来源基础标题遇到目标库中带续作标记的目录，"
+                    "不自动新增/替换、不自动合并或重定向: "
+                    f"来源={src_name}；目标库续作目录={'、'.join(related_targets)}；{original_text}"
+                )
+            existing = [Path(p) for p in item.candidate_targets]
+            for name in related_targets:
+                cand = Path(dst_root) / name
+                if cand not in existing:
+                    existing.append(cand)
+            item.candidate_targets = existing
+        else:
+            continue
+
+        item.identity_evidence = {
+            "kind": "sequel_mark_guard",
+            "guard_cases": [guard_case],
+            "source_series_name": src_name,
+            "target_series_name": dst_name,
+            "source_sequel_marks": _sequel_mark_evidence_list(src_name),
+            "target_series_sequel_marks": _sequel_mark_evidence_list(dst_name),
+            "related_target_sequel_dirs": related_targets,
+            "original_action": original_action,
+            "original_reason": original_reason,
+        }
+        item.action = "needs_review"
+        item.reason = reason
+
+
 def _apply_upgrade_qb_review(items, src_root, qb_cli_overrides=None, log=None):
     """qB 未下载完检查（upgrade）：未完成源视频或其字幕/附件所在条目改待确认，不自动新增/替换。
 
@@ -1116,6 +1283,7 @@ def plan_upgrade(src_root, dst_root, *args, **kwargs):
                     item.reason = str(exc)
 
         _audit_new_target_identities(items)
+        _audit_sequel_mark_identity(items, src_root, dst_root)
         _apply_upgrade_qb_review(items, src_root, qb_cli_overrides=qb_cli_overrides, log=log)
         _progress(log, "审核结束")
         return _attach_group_source_inventory(items, src_root)
@@ -2464,6 +2632,7 @@ def _summarize_review_reasons(items: Sequence[UpgradeItem]) -> str:
     buckets = [
         ("同一轮多个来源", "同轮重复写入"),
         ("其他同名目标目录", "同名目标冲突"),
+        ("续作季号标记待确认", "续作标记/季号待确认"),
         ("来源集数无法确定", "来源集数不明"),
         ("目标库存在多个文件", "目标多文件同集"),
         ("年份冲突", "年份冲突"),

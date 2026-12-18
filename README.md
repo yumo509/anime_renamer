@@ -1,4 +1,4 @@
-# anime_renamer v3.13.1
+# anime_renamer v3.13.2
 # 动漫批量重命名工具
 
 > 适配飞牛NAS / Plex / Emby / Jellyfin 刮削标准
@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg)
 
-> **当前版本：v3.13.1（Windows + Linux）**。本维护版不改变运行逻辑与文件安全实现，主要新增跨平台 GitHub Actions 回归测试门禁（Windows / Ubuntu 矩阵）、完整传递依赖锁定（`constraints.txt`）与 Actions commit SHA 固定，并把打包工作流权限收窄为仅构建发布任务需要写权限；详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「v3.13.1 自动化测试门禁与发布工程加固记录（2026-12-18）」与 [CHANGELOG.md](CHANGELOG.md)；同时将文档/注释中的历史示例路径统一改为通用占位路径。Windows 文件安全沿用 2026-12-17 发布验收的句柄绑定实现与验收记录（见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Windows 发布验收记录（2026-12-17）」）；**Linux F4 适配**已在 Ubuntu 24.04.1 LTS 的本地 xfs/tmpfs 与 SMB/CIFS 合成目录通过测试，NFS 挂载仅支持预览、执行/改名按失败关闭拒绝，详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Linux F4 适配与验证记录（2026-12-17）」。Linux 方案不能阻止同父目录源 basename 最终瞬间替换/原地改写，只能改名后读回检测并停止人工审核，不等同于 Windows 本地句柄绑定保证。
+> **当前版本：v3.13.2（Windows + Linux）**。本维护版为 `upgrade` 增加续作/季号身份误判防护：来源或目标系列目录名含续作/季号标记却被当作独立系列映射到默认第 1 季（`Season 01`/`S01`）、基础标题遇到目标库续作目录、计划新系列遇到同名/基础标题续作目录时，相关自动条目转为待确认，不自动合并、改写目标或重定向；新增专用原因码 `sequel_mark_guard` 与 10 项合成回归测试，全量测试 708 项通过。不查询 TMDB、不做内容鉴定，显式匹配季号与普通系列行为不变；详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「v3.13.2 续作/季号身份护栏与本地验证记录（2026-12-19）」与 [CHANGELOG.md](CHANGELOG.md)。Windows 文件安全沿用 2026-12-17 发布验收的句柄绑定实现与验收记录（见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Windows 发布验收记录（2026-12-17）」）；**Linux F4 适配**已在 Ubuntu 24.04.1 LTS 的本地 xfs/tmpfs 与 SMB/CIFS 合成目录通过测试，NFS 挂载仅支持预览、执行/改名按失败关闭拒绝，详见 [PACKAGING_GUIDE.md](PACKAGING_GUIDE.md)「Linux F4 适配与验证记录（2026-12-17）」；Linux 方案不能阻止同父目录源 basename 最终瞬间替换/原地改写，只能改名后读回检测并停止人工审核，不等同于 Windows 本地句柄绑定保证。
 >
 > **发布方式**：GitHub 仓库发布源码、测试与配置（四个 `.py`、文档、`requirements.txt`、`constraints.txt`、`tests/`、`testdata/` 与 `.github/workflows/`），不提交预编译 EXE；`tests/`、`testdata/` 仅用于 CI 回归测试，不会进入 EXE 或 Release ZIP。推送 `v*` 标签或手动触发打包工作流时，使用 Python 3.13.12 与锁定依赖自动构建 Windows 单文件 EXE，并在打包后执行 EXE 冒烟检查，生成 ZIP 上传 Release / Actions Artifact；push 到 `main`、Pull Request 或手动触发测试工作流时，在 Windows 与 Ubuntu 上运行源码回归测试。
 
@@ -74,7 +74,7 @@ python anime_renamer.py --rollback "D:\Anime\Downloads\rename_ops_20261217_12000
 - 📥 **qBittorrent 未下载完检查（可选）**：提供 `--qb-url`（或环境变量 `QB_URL`）时，排除未下载完的视频及同集字幕/附件；传统重命名与 `upgrade` 均支持。
 - 🧠 **元数据缓存**：TMDB / Bangumi 成功响应默认缓存 7 天，重复预览更快；`ANIME_RENAMER_CACHE_TTL=0` 可关闭，`ANIME_RENAMER_CACHE_DIR` 可改目录。
 - 🔒 **安全预览**：默认只预览；支持 `--execute` 确认门禁与 `--rollback` 回滚。
-- 🛡️ **冲突与保守留审**：V2/样片等冲突不覆盖；身份、季数、多集、篇章、字幕归属、目标名异常等不确定情况标待确认，不自动执行。
+- 🛡️ **冲突与保守留审**：V2/样片等冲突不覆盖；身份、季数、多集、篇章、字幕归属、目标名异常等不确定情况标待确认，不自动执行；`upgrade` 另对含续作/季号标记却被当作独立 S01、基础标题遇目标库续作目录、新系列遇同名/基础标题续作目录的自动动作转待确认（`sequel_mark_guard`），不自动合并/重定向。
 - ⚡ **依赖简单**：源码仅需 `requests`；Windows 用户可直接使用 Release 中的单文件 EXE。
 
 完整参数、说明与边界见下方 [📚 文档导航](#-文档导航)。
@@ -84,7 +84,7 @@ python anime_renamer.py --rollback "D:\Anime\Downloads\rename_ops_20261217_12000
 无参数且输入、输出均为终端时进入菜单：
 
 ```text
-动漫批量重命名工具 v3.13.1
+动漫批量重命名工具 v3.13.2
 1. 传统重命名  2. 片源质量比对升级  0. 取消（默认）
 请选择（默认0）:
 ```
@@ -116,6 +116,7 @@ python anime_renamer.py --rollback "E:\Anime\Replaced\20261217_120000\upgrade_op
 - 同分辨率再比较片源提示、编码（AV1/HEVC 优于 AVC）、10bit、字幕（外挂或内嵌中文软字幕加分；硬字幕较弱）、音轨。
 - 必须有明显分差才替换；探测失败、集数不确定、体积异常偏小或分差接近时保留目标原片。
 - 目标已有系列跟随其现有布局（Season NN 或扁平）；目标不存在的新系列默认标准 Season NN（可用 `--dest-layout flat` 改扁平）。
+- **续作/季号身份护栏**：来源或目标系列目录名含续作季号标记（`Ⅱ`/`II`/`贰`/`第N季`/`S2` 等）却被当作独立系列映射到默认第 1 季（`S01`/`Season 01`），或来源基础标题遇到目标库续作目录（即使同时存在基础目录）、计划新系列遇到同名/基础标题续作目录时，相关自动动作转待确认（`needs_review`，`reason_code=sequel_mark_guard`），不自动合并、改写目标或重定向；既有待确认原因不覆盖，不查询 TMDB。
 - 替换已有集保留目标库现有文件名；来源字幕映射到目标视频词干并保留 `.chs.ass` 等后缀；同名 zip/rar/7z 附件随视频复制/归档/回滚。
 - 默认归档根在目标库同级 `<库名>_replaced/<时间戳>/`；跨卷执行先复制并校验 SHA-256，不直接 rename，不删除视频。
 - qBittorrent 未下载完排除与完整评分/审核规则见 [CLI_USAGE.md](CLI_USAGE.md)。

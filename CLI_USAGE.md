@@ -187,6 +187,7 @@ python anime_renamer.py --path "Y:\anime" --proxy "http://127.0.0.1:7890"
 - 跨盘（如 Y: → Z:）在 `--execute` 时复制并校验 SHA-256，不用 rename。预览不计算整文件哈希。不删除视频或字幕
 - 外传/OAD/剧场版只在标题像同一作品时才待确认；篇章/衍生/续作/重制标题、只共享系列前缀的不同作品，以及「第N部分」「追忆篇」等具名篇章，不自动并进另一文件夹。残留 `_1` / 「 1」在目标库没有主目录时并入去掉后缀的新系列名。全角/半角年份括号同等识别；仅标点/年份不同的其他同名目标也要检查：含同集或不可识别视频则待确认，不因主候选更近就忽略冲突，也不物理合并。没有视频的音频专辑或空目录会被跳过；视频扫描最深 4 层
 - 来源外挂字幕映射到目标视频词干，保留 `.chs` / `.cht` / `.zh-Hans` 等标记；目标库已有同路径字幕会先归档。回滚包含这些新字幕。同词干（或同词干加标签）的 zip/rar/7z 附件随视频复制/归档/回滚，但不计入字幕证据
+- 续作/季号身份护栏（v3.13.2）：来源或目标系列目录名命中续作季号标记（`Ⅱ`/`II`/`贰`/`貳`/`弐`/`第N季`/`S2`/`Season N`/`2nd Season` 等且季号≥2）但被当作独立系列映射到默认第 1 季（`S01`/`Season 01`）；或来源为无标记基础标题、目标库存在“基础标题 + 续作后缀”的带标记目录（双方已知年份冲突除外；即使目标库同时存在基础目标目录也拦截）；或计划为新系列时遇到目标库同名/基础标题续作目录 → 相关自动条目（含 add/replace/keep/skip_same）转 `needs_review`，理由以「续作季号标记待确认（sequel_mark_guard）」开头，`reason_code=sequel_mark_guard`，不自动合并、不改目标或重定向、不创建新系列目录；既有 `needs_review` 原因不被覆盖。该护栏仅为保守名称门禁，不查询 TMDB、不证明内容身份，显式匹配季号（如 `第二季`→`Season 02`）与普通系列行为不变
 
 ### 调用示例
 
@@ -267,7 +268,7 @@ pyinstaller --onefile --console --name "anime_renamer" --hidden-import quality_u
 详见 `PACKAGING_GUIDE.md`。
 
 ## 审核输出与安全边界
-显式指定 `--archive`（预览建议把归档目录放在源码仓库外面，例如 `..\anime_renamer_archive\manual_preview`）时生成全部计划/待确认/替换CSV、新增分组CSV及完整Markdown。CSV为UTF-8 BOM，防公式前缀；JSON保留原文。来源/目标系列、候选目标、reason_code、identity_evidence与描述ID用于追溯；audit_id不是文件哈希。
+显式指定 `--archive`（预览建议把归档目录放在源码仓库外面，例如 `..\anime_renamer_archive\manual_preview`）时生成全部计划/待确认/替换CSV、新增分组CSV及完整Markdown。CSV为UTF-8 BOM，防公式前缀；JSON保留原文。来源/目标系列、候选目标、reason_code、identity_evidence与描述ID用于追溯；audit_id不是文件哈希。续作/季号护栏命中时 `reason_code=sequel_mark_guard`，`identity_evidence` 记录 `guard_cases`、原始标记、相关目标目录及原动作/原理由。
 
 新系列沿用当前目录/发布名，不是TMDB官方命名。具名副标题/篇章不得仅因共享系列前缀而并入短标题；干净中文文件作品名与系列身份冲突时只待确认，不猜目标。多个完整同名的年份/标点变体目标不自动合并。
 
@@ -374,7 +375,7 @@ Windows PowerShell 单条命令（子进程结束，不退出原交互窗口）�
 
 例：`来源库/测验作品/Season 00/测验作品 S00E01.mkv`可在upgrade预览为S00新增；`来源库/测验作品/SP/测验作品 S00E01.mkv`的SP子树不索引；`特别篇样本 S00E01.mkv`仍可能因文件名标记留审。不要为追求自动处理直接批量改名/挪目录来绕过此边界；请先人工核对身份与真实预览。
 
-当前版本为 v3.13.1（Windows + Linux）。v3.13.1 为测试与发布工程维护版：不改变运行逻辑与文件安全实现，新增 `tests/` 合成回归测试与 Windows/Ubuntu 跨平台测试工作流、固定传递依赖（`constraints.txt`）与 GitHub Actions commit SHA，并收窄打包工作流权限；历史示例路径已统一改为通用占位路径。Windows 文件安全沿用 v3.12.11 发布验收的句柄绑定实现与记录；Linux F4 已通过 Linux 本地 xfs/tmpfs 与 SMB/CIFS 合成测试，NFS 挂载仅支持预览、执行/改名拒绝。跨主机/非协作远程写入与 Linux 残余 basename/原地改写边界仍不在保证内。
+当前版本为 v3.13.2（Windows + Linux）。v3.13.2 为 `upgrade` 续作/季号身份误判防护维护版：新增保守名称护栏与 `sequel_mark_guard` 原因码，对含续作/季号标记却被当独立 S01、基础标题遇目标库续作目录、计划新系列遇同名/基础标题续作目录的自动条目转待确认，不自动合并/重定向、不查 TMDB；新增 10 项合成回归测试，全量 708 项通过。Windows 文件安全沿用 v3.12.11 发布验收的句柄绑定实现与记录；Linux F4 已通过 Linux 本地 xfs/tmpfs 与 SMB/CIFS 合成测试，NFS 挂载仅支持预览、执行/改名拒绝。跨主机/非协作远程写入与 Linux 残余 basename/原地改写边界仍不在保证内。
 
 ## 常见字幕后缀与整组留审明细（Windows 发布版）
 
